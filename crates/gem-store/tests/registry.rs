@@ -375,5 +375,5 @@ fn rejects_symlinked_samples_directory_during_verify() {
 #[test]
 fn registry_schema_constant_is_stable() {
     assert_eq!(REGISTRY_SCHEMA_VERSION, 1);
-    assert_eq!(DB_SCHEMA_VERSION, 1);
+    assert_eq!(DB_SCHEMA_VERSION, 2);
 }

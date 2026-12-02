@@ -1,0 +1,504 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use gem_core::{
+    Confidence, EVIDENCE_SCHEMA_VERSION, GemError, InspectionOptions, ObservationType,
+    VerificationStatus,
+};
+use gem_store::{
+    DATABASE_FILENAME, DB_SCHEMA_VERSION, DEFAULT_MAX_EVIDENCE_FILE_SIZE, ObservationFilter,
+    Registry, StoreError,
+};
+use rusqlite::Connection;
+use serde_json::json;
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "gem-store-ev-{label}-{}-{counter}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).expect("create temporary directory");
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/binaries")
+        .join(name)
+}
+
+fn options() -> InspectionOptions {
+    InspectionOptions {
+        include_strings: false,
+        ..InspectionOptions::default()
+    }
+}
+
+fn open() -> (TempDir, Registry) {
+    let directory = TempDir::new("evidence");
+    let registry = Registry::open(directory.path()).expect("open registry");
+    (directory, registry)
+}
+
+#[test]
+fn ingests_retrieves_and_exports_evidence_deterministically() {
+    let (directory, mut registry) = open();
+    let pe = registry
+        .import_file(&fixture("pe_x86_64.exe"), &options())
+        .expect("import pe")
+        .sample;
+    let elf = registry
+        .import_file(&fixture("elf_x86_64_executable"), &options())
+        .expect("import elf")
+        .sample;
+
+    let artifact_sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let payload = json!({
+        "schema_version": EVIDENCE_SCHEMA_VERSION,
+        "analysis": {
+            "analysis_id": "yara-scan-01",
+            "sample_sha256": pe.sha256,
+            "source": {
+                "kind": "tool",
+                "name": "yara",
+                "version": "4.5.0",
+                "analyst": "researcher-1",
+                "command_or_method": "yara -s rules.yar sample",
+                "configuration": {
+                    "fast_scan": false,
+                    "ruleset": "baseline.yar"
+                }
+            },
+            "created_at_unix": 1796192000,
+            "notes": "initial static scan"
+        },
+        "sample": {
+            "size_bytes": pe.size_bytes,
+            "format": "pe",
+            "architecture": "x86_64"
+        },
+        "artifacts": [
+            {
+                "artifact_id": "yara-raw-json",
+                "kind": "tool_report",
+                "label": "yara-output.json",
+                "sha256": artifact_sha,
+                "size_bytes": 512,
+                "media_type": "application/json",
+                "original_path": "/scans/yara-output.json"
+            }
+        ],
+        "observations": [
+            {
+                "observation_id": "obs-rule-1",
+                "observation_type": "rule_match",
+                "value": "FixtureMarker",
+                "raw_value": "FixtureMarker",
+                "normalized_value": "fixturemarker",
+                "attributes": {
+                    "namespace": "test",
+                    "tags": ["harmless"]
+                },
+                "locations": [
+                    {
+                        "file_offset": 1024,
+                        "virtual_address": 18446603336221196288_u64,
+                        "size": 16,
+                        "section": ".rdata",
+                        "artifact_sha256": artifact_sha,
+                        "detail": "matched ASCII marker"
+                    }
+                ],
+                "confidence": "high",
+                "verification_status": "observed",
+                "limitations": ["rule matches string only"],
+                "provenance": {
+                    "rule_id": "GEM-TEST-001",
+                    "rule_name": "FixtureMarker"
+                }
+            },
+            {
+                "observation_id": "obs-note-1",
+                "observation_type": "analyst_note",
+                "value": "Marker also seen in ELF fixture",
+                "confidence": "medium",
+                "verification_status": "inferred"
+            }
+        ],
+        "relationships": [
+            {
+                "relationship_id": "rel-shared-marker",
+                "relationship_type": "shared_feature",
+                "source_sample_sha256": pe.sha256,
+                "target_sample_sha256": elf.sha256,
+                "method": "exact_marker_comparison",
+                "match_precision": "exact",
+                "supporting_observations": [
+                    { "observation_id": "obs-rule-1" }
+                ],
+                "missing_evidence": ["no code-flow comparison performed"],
+                "non_conclusions": ["shared marker string does not prove common authorship"],
+                "confidence": "medium",
+                "verification_status": "inferred",
+                "notes": "investigative lead only"
+            }
+        ]
+    });
+
+    let evidence_path = directory.path().join("evidence.json");
+    let raw_bytes = serde_json::to_vec_pretty(&payload).expect("serialize payload");
+    let expected_bundle_sha = gem_core::sha256_hex(&raw_bytes);
+    fs::write(&evidence_path, &raw_bytes).expect("write evidence file");
+
+    let outcome = registry
+        .ingest_evidence_file(&evidence_path, DEFAULT_MAX_EVIDENCE_FILE_SIZE)
+        .expect("ingest evidence");
+    assert_eq!(outcome.analysis.analysis_id, "yara-scan-01");
+    assert_eq!(outcome.analysis.bundle_sha256, expected_bundle_sha);
+    assert_eq!(
+        outcome.analysis.bundle_size_bytes,
+        u64::try_from(raw_bytes.len()).expect("len")
+    );
+    assert_eq!(outcome.analysis.artifact_count, 1);
+    assert_eq!(outcome.analysis.observation_count, 2);
+    assert_eq!(outcome.analysis.relationship_count, 1);
+    assert_eq!(outcome.analysis.source.name, "yara");
+    assert_eq!(
+        outcome.analysis.source.analyst.as_deref(),
+        Some("researcher-1")
+    );
+
+    let by_sample = registry
+        .observations_by_sample(&pe.sha256, &ObservationFilter::default())
+        .expect("observations by sample");
+    assert_eq!(by_sample.len(), 2);
+    assert_eq!(
+        by_sample[0].observation.locations[0].virtual_address,
+        Some(18446603336221196288_u64)
+    );
+    assert_eq!(by_sample[0].source.name, "yara");
+    assert_eq!(by_sample[0].bundle_sha256, expected_bundle_sha);
+
+    let filtered = registry
+        .observations_by_analysis(
+            "yara-scan-01",
+            &ObservationFilter {
+                observation_type: Some(ObservationType::RuleMatch),
+                verification_status: Some(VerificationStatus::Observed),
+                confidence: Some(Confidence::High),
+            },
+        )
+        .expect("filtered observations");
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].observation.observation_id, "obs-rule-1");
+
+    let artifacts = registry
+        .artifacts_by_sample(&pe.sha256)
+        .expect("artifacts by sample");
+    assert_eq!(artifacts.len(), 1);
+    assert_eq!(artifacts[0].artifact.sha256, artifact_sha);
+
+    let relationships = registry
+        .relationships_by_sample(&elf.sha256)
+        .expect("relationships by target sample");
+    assert_eq!(relationships.len(), 1);
+    assert_eq!(
+        relationships[0].relationship.supporting_observations[0]
+            .analysis_id
+            .as_deref(),
+        Some("yara-scan-01")
+    );
+
+    let summary = registry
+        .verification_summary(Some(&pe.sha256), None)
+        .expect("verification summary");
+    assert_eq!(summary.total_observations, 2);
+    assert_eq!(summary.total_relationships, 1);
+
+    let first_export = serde_json::to_string_pretty(
+        &registry
+            .export_analysis("yara-scan-01")
+            .expect("export 1")
+            .bundle,
+    )
+    .expect("json 1");
+    let second_export = serde_json::to_string_pretty(
+        &registry
+            .export_analysis("yara-scan-01")
+            .expect("export 2")
+            .bundle,
+    )
+    .expect("json 2");
+    assert_eq!(first_export, second_export);
+}
+
+#[test]
+fn rejects_unsupported_schema_unknown_sample_and_duplicate_analysis() {
+    let (_directory, mut registry) = open();
+    let pe = registry
+        .import_file(&fixture("pe_x86_64.exe"), &options())
+        .expect("import pe")
+        .sample;
+
+    let future = br#"{"schema_version":42,"analysis":{}}"#;
+    let err = registry
+        .ingest_evidence_bytes(future, None)
+        .expect_err("must reject schema 42");
+    assert!(matches!(
+        err,
+        StoreError::Inspection(GemError::UnsupportedEvidenceSchema {
+            found: 42,
+            supported: 1
+        })
+    ));
+
+    let unknown_sha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let unknown_sample_payload = serde_json::to_vec(&json!({
+        "schema_version": 1,
+        "analysis": {
+            "analysis_id": "a-unknown",
+            "sample_sha256": unknown_sha,
+            "source": { "kind": "tool", "name": "test" }
+        }
+    }))
+    .expect("json");
+    let err = registry
+        .ingest_evidence_bytes(&unknown_sample_payload, None)
+        .expect_err("must reject unknown sample");
+    assert!(matches!(err, StoreError::NotFound { .. }));
+
+    let mismatch_payload = serde_json::to_vec(&json!({
+        "schema_version": 1,
+        "analysis": {
+            "analysis_id": "a-mismatch",
+            "sample_sha256": pe.sha256,
+            "source": { "kind": "tool", "name": "test" }
+        },
+        "sample": {
+            "size_bytes": 999999
+        }
+    }))
+    .expect("json");
+    let err = registry
+        .ingest_evidence_bytes(&mismatch_payload, None)
+        .expect_err("must reject mismatched sample hint");
+    assert!(matches!(err, StoreError::SampleMetadataMismatch { .. }));
+
+    let valid_payload = serde_json::to_vec(&json!({
+        "schema_version": 1,
+        "analysis": {
+            "analysis_id": "a-once",
+            "sample_sha256": pe.sha256,
+            "source": { "kind": "tool", "name": "test" }
+        },
+        "observations": [
+            {
+                "observation_id": "o1",
+                "observation_type": "string",
+                "value": "hello",
+                "confidence": "high",
+                "verification_status": "observed"
+            }
+        ]
+    }))
+    .expect("json");
+    registry
+        .ingest_evidence_bytes(&valid_payload, None)
+        .expect("first import succeeds");
+
+    let modified_payload = serde_json::to_vec(&json!({
+        "schema_version": 1,
+        "analysis": {
+            "analysis_id": "a-once",
+            "sample_sha256": pe.sha256,
+            "source": { "kind": "tool", "name": "test-modified" }
+        }
+    }))
+    .expect("json");
+    let err = registry
+        .ingest_evidence_bytes(&modified_payload, None)
+        .expect_err("duplicate analysis must never overwrite");
+    assert!(matches!(err, StoreError::DuplicateAnalysis { .. }));
+
+    let obs = registry
+        .observations_by_analysis("a-once", &ObservationFilter::default())
+        .expect("original observations intact");
+    assert_eq!(obs.len(), 1);
+    assert_eq!(obs[0].source.name, "test");
+}
+
+#[test]
+fn rolls_back_transaction_when_cross_analysis_observation_ref_is_missing() {
+    let (_directory, mut registry) = open();
+    let pe = registry
+        .import_file(&fixture("pe_x86_64.exe"), &options())
+        .expect("import pe")
+        .sample;
+
+    let payload = serde_json::to_vec(&json!({
+        "schema_version": 1,
+        "analysis": {
+            "analysis_id": "a-broken-ref",
+            "sample_sha256": pe.sha256,
+            "source": { "kind": "analyst", "name": "manual" }
+        },
+        "observations": [
+            {
+                "observation_id": "obs-local",
+                "observation_type": "analyst_note",
+                "value": "local note",
+                "confidence": "medium",
+                "verification_status": "observed"
+            }
+        ],
+        "relationships": [
+            {
+                "relationship_id": "rel-bad",
+                "relationship_type": "corroborates",
+                "source_sample_sha256": pe.sha256,
+                "method": "manual_link",
+                "match_precision": "manual",
+                "supporting_observations": [
+                    { "analysis_id": "nonexistent-analysis", "observation_id": "obs-missing" }
+                ],
+                "confidence": "low",
+                "verification_status": "inferred"
+            }
+        ]
+    }))
+    .expect("json");
+
+    let err = registry
+        .ingest_evidence_bytes(&payload, None)
+        .expect_err("broken cross-analysis ref must fail");
+    assert!(matches!(err, StoreError::UnknownObservationRef { .. }));
+    assert!(
+        registry
+            .get_analysis("a-broken-ref")
+            .expect("query")
+            .is_none(),
+        "analysis row must be rolled back"
+    );
+    assert!(
+        registry
+            .observations_by_sample(&pe.sha256, &ObservationFilter::default())
+            .expect("query")
+            .is_empty(),
+        "observation rows must be rolled back"
+    );
+}
+
+#[test]
+fn inspects_and_records_registered_sample_and_detects_tampering() {
+    let (_directory, mut registry) = open();
+    let pe = registry
+        .import_file(&fixture("pe_x86_64.exe"), &options())
+        .expect("import pe")
+        .sample;
+
+    let outcome = registry
+        .inspect_and_record_sample(&pe.sha256, "gem-pe-native-1", &InspectionOptions::default())
+        .expect("inspect and record");
+    assert_eq!(outcome.analysis.source.kind.as_str(), "builtin");
+    assert_eq!(outcome.analysis.source.name, "gem-core");
+    assert_eq!(outcome.analysis.artifact_count, 1);
+    assert!(outcome.analysis.observation_count > 0);
+
+    let imports = registry
+        .observations_by_analysis(
+            "gem-pe-native-1",
+            &ObservationFilter {
+                observation_type: Some(ObservationType::Import),
+                ..ObservationFilter::default()
+            },
+        )
+        .expect("query imports");
+    assert!(!imports.is_empty());
+    assert!(imports[0].observation.locations[0].file_offset.is_some());
+
+    let stored_path = registry.root().join(&pe.storage_path);
+    fs::write(&stored_path, b"corrupted").expect("corrupt stored file");
+    let err = registry
+        .inspect_and_record_sample(&pe.sha256, "gem-pe-native-2", &InspectionOptions::default())
+        .expect_err("must refuse to inspect tampered sample");
+    assert!(matches!(err, StoreError::Integrity { .. }));
+}
+
+#[test]
+fn migrates_v1_database_to_v2_preserving_samples() {
+    let directory = TempDir::new("migrate-v1");
+    let db_path = directory.path().join(DATABASE_FILENAME);
+    let sample_sha = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    let storage_path = format!("samples/cc/{sample_sha}");
+
+    {
+        let conn = Connection::open(&db_path).expect("open v1 db");
+        conn.execute_batch(
+            "CREATE TABLE samples (
+                sha256           TEXT PRIMARY KEY NOT NULL CHECK (length(sha256) = 64),
+                size_bytes       INTEGER NOT NULL CHECK (size_bytes >= 0),
+                format           TEXT NOT NULL CHECK (format IN ('pe', 'elf', 'unknown')),
+                architecture     TEXT,
+                bits             INTEGER CHECK (bits IS NULL OR (bits BETWEEN 1 AND 128)),
+                endianness       TEXT CHECK (endianness IS NULL OR endianness IN ('little', 'big')),
+                storage_path     TEXT NOT NULL UNIQUE,
+                original_path    TEXT,
+                imported_at_unix INTEGER NOT NULL CHECK (imported_at_unix >= 0)
+            ) STRICT;
+            PRAGMA user_version = 1;",
+        )
+        .expect("create v1 schema");
+        conn.execute(
+            "INSERT INTO samples (sha256, size_bytes, format, architecture, bits, endianness, storage_path, original_path, imported_at_unix)
+             VALUES (?1, 128, 'elf', 'x86_64', 64, 'little', ?2, 'v1.bin', 1700000000)",
+            rusqlite::params![sample_sha, storage_path],
+        )
+        .expect("insert v1 sample");
+    }
+
+    let mut registry = Registry::open(directory.path()).expect("migrate v1 to v2");
+    let samples = registry.list().expect("list samples");
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].sha256, sample_sha);
+
+    let conn = Connection::open(&db_path).expect("reopen db");
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .expect("read user_version");
+    assert_eq!(version, DB_SCHEMA_VERSION);
+    drop(conn);
+
+    let payload = serde_json::to_vec(&json!({
+        "schema_version": 1,
+        "analysis": {
+            "analysis_id": "migrated-analysis",
+            "sample_sha256": sample_sha,
+            "source": { "kind": "analyst", "name": "post-migration" }
+        }
+    }))
+    .expect("json");
+    let outcome = registry
+        .ingest_evidence_bytes(&payload, None)
+        .expect("ingest after migration");
+    assert_eq!(outcome.analysis.analysis_id, "migrated-analysis");
+}

@@ -2,11 +2,12 @@
 
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use gem_core::{
-    DEFAULT_MAX_FILE_SIZE, DEFAULT_MAX_STRING_LENGTH, DEFAULT_MAX_STRINGS,
-    DEFAULT_MIN_STRING_LENGTH,
+    Confidence, DEFAULT_MAX_FILE_SIZE, DEFAULT_MAX_STRING_LENGTH, DEFAULT_MAX_STRINGS,
+    DEFAULT_MIN_STRING_LENGTH, ObservationType, VerificationStatus,
 };
+use gem_store::DEFAULT_MAX_EVIDENCE_FILE_SIZE;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -34,6 +35,8 @@ pub(crate) enum Command {
     Hash(HashArgs),
     /// Register, list, show, and verify stored samples.
     Sample(SampleArgs),
+    /// Ingest, inspect, query, and export evidence and provenance.
+    Evidence(EvidenceArgs),
 }
 
 #[derive(Debug, Args)]
@@ -200,5 +203,224 @@ impl EncodingArg {
 
     pub(crate) fn scan_utf16le(self) -> bool {
         matches!(self, Self::Utf16le | Self::All)
+    }
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct EvidenceArgs {
+    #[arg(long, global = true)]
+    pub(crate) data_dir: Option<PathBuf>,
+
+    #[command(subcommand)]
+    pub(crate) action: EvidenceCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum EvidenceCommand {
+    Import(EvidenceImportArgs),
+    Inspect(EvidenceInspectArgs),
+    Analyses(EvidenceAnalysesArgs),
+    Show(EvidenceShowArgs),
+    Observations(EvidenceObservationsArgs),
+    Relationships(EvidenceRelationshipsArgs),
+    Export(EvidenceExportArgs),
+    Status(EvidenceStatusArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct EvidenceImportArgs {
+    pub(crate) path: PathBuf,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+
+    #[arg(long, default_value_t = DEFAULT_MAX_EVIDENCE_FILE_SIZE)]
+    pub(crate) max_file_size: u64,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct EvidenceInspectArgs {
+    pub(crate) sha256: String,
+
+    #[arg(long)]
+    pub(crate) analysis_id: Option<String>,
+
+    #[arg(long)]
+    pub(crate) no_strings: bool,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+
+    #[command(flatten)]
+    pub(crate) strings: StringOptions,
+
+    #[command(flatten)]
+    pub(crate) limits: LimitOptions,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct EvidenceAnalysesArgs {
+    #[arg(long)]
+    pub(crate) sample: Option<String>,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct EvidenceShowArgs {
+    pub(crate) analysis_id: String,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(group(
+    ArgGroup::new("target")
+        .required(true)
+        .args(["sample", "analysis"])
+))]
+pub(crate) struct EvidenceObservationsArgs {
+    #[arg(long)]
+    pub(crate) sample: Option<String>,
+
+    #[arg(long)]
+    pub(crate) analysis: Option<String>,
+
+    #[arg(long = "type", value_enum)]
+    pub(crate) observation_type: Option<ObservationTypeArg>,
+
+    #[arg(long, value_enum)]
+    pub(crate) status: Option<VerificationStatusArg>,
+
+    #[arg(long, value_enum)]
+    pub(crate) confidence: Option<ConfidenceArg>,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(group(
+    ArgGroup::new("target")
+        .required(true)
+        .args(["sample", "analysis"])
+))]
+pub(crate) struct EvidenceRelationshipsArgs {
+    #[arg(long)]
+    pub(crate) sample: Option<String>,
+
+    #[arg(long)]
+    pub(crate) analysis: Option<String>,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct EvidenceExportArgs {
+    pub(crate) analysis_id: String,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct EvidenceStatusArgs {
+    #[arg(long)]
+    pub(crate) sample: Option<String>,
+
+    #[arg(long)]
+    pub(crate) analysis: Option<String>,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ObservationTypeArg {
+    FormatMetadata,
+    Section,
+    Segment,
+    EntryPoint,
+    Library,
+    Import,
+    Export,
+    Symbol,
+    String,
+    Function,
+    Capability,
+    RuleMatch,
+    Diagnostic,
+    RuntimeEvent,
+    AnalystNote,
+    Custom,
+}
+
+impl From<ObservationTypeArg> for ObservationType {
+    fn from(value: ObservationTypeArg) -> Self {
+        match value {
+            ObservationTypeArg::FormatMetadata => Self::FormatMetadata,
+            ObservationTypeArg::Section => Self::Section,
+            ObservationTypeArg::Segment => Self::Segment,
+            ObservationTypeArg::EntryPoint => Self::EntryPoint,
+            ObservationTypeArg::Library => Self::Library,
+            ObservationTypeArg::Import => Self::Import,
+            ObservationTypeArg::Export => Self::Export,
+            ObservationTypeArg::Symbol => Self::Symbol,
+            ObservationTypeArg::String => Self::String,
+            ObservationTypeArg::Function => Self::Function,
+            ObservationTypeArg::Capability => Self::Capability,
+            ObservationTypeArg::RuleMatch => Self::RuleMatch,
+            ObservationTypeArg::Diagnostic => Self::Diagnostic,
+            ObservationTypeArg::RuntimeEvent => Self::RuntimeEvent,
+            ObservationTypeArg::AnalystNote => Self::AnalystNote,
+            ObservationTypeArg::Custom => Self::Custom,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum VerificationStatusArg {
+    Verified,
+    Observed,
+    Inferred,
+    Disputed,
+    Refuted,
+    Unverified,
+}
+
+impl From<VerificationStatusArg> for VerificationStatus {
+    fn from(value: VerificationStatusArg) -> Self {
+        match value {
+            VerificationStatusArg::Verified => Self::Verified,
+            VerificationStatusArg::Observed => Self::Observed,
+            VerificationStatusArg::Inferred => Self::Inferred,
+            VerificationStatusArg::Disputed => Self::Disputed,
+            VerificationStatusArg::Refuted => Self::Refuted,
+            VerificationStatusArg::Unverified => Self::Unverified,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ConfidenceArg {
+    Verified,
+    High,
+    Medium,
+    Low,
+    Uncertain,
+}
+
+impl From<ConfidenceArg> for Confidence {
+    fn from(value: ConfidenceArg) -> Self {
+        match value {
+            ConfidenceArg::Verified => Self::Verified,
+            ConfidenceArg::High => Self::High,
+            ConfidenceArg::Medium => Self::Medium,
+            ConfidenceArg::Low => Self::Low,
+            ConfidenceArg::Uncertain => Self::Uncertain,
+        }
     }
 }

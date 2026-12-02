@@ -1,17 +1,19 @@
 # Sample Registry and Storage — Version 1
 
-This document describes the on-disk SQLite schema and the JSON emitted by
-`gem sample import`, `gem sample list`, `gem sample show`, and
-`gem sample verify`.
+This document describes the on-disk SQLite schema (currently version 2) and
+the JSON emitted by `gem sample ...` and `gem evidence ...`.
 
 Source of truth:
 
-- `crates/gem-store/src/registry.rs` — schema, migrations, import, verification
+- `crates/gem-store/src/registry.rs` — core database open, v1 schema, migrations
+- `crates/gem-store/src/evidence.rs` — v2 evidence schema, ingestion, retrieval
 - `crates/gem-store/src/model.rs` — serialized record types
 - `crates/gem-store/src/paths.rs` — storage layout and path safety
 
-Registry JSON uses `schema_version: 1`. The inspection JSON contract is
-separate; see [`inspection-schema-v1.md`](inspection-schema-v1.md).
+Registry JSON uses `schema_version: 1` (`REGISTRY_SCHEMA_VERSION = 1`).
+Evidence interchange bundles use `schema_version: 1`
+([`evidence-schema-v1.md`](evidence-schema-v1.md)). The inspection JSON contract
+is separate; see [`inspection-schema-v1.md`](inspection-schema-v1.md).
 
 Object keys in registry JSON are emitted in alphabetical order because the
 output is assembled with `serde_json::Value`. Arrays preserve the documented
@@ -50,10 +52,10 @@ symbolic link. The default location is outside the Git working tree.
   containing `.`, `..`, a root, or a Windows prefix are rejected.
 
 `format`, `architecture`, `bits`, and `endianness` are captured from one
-`gem_core::inspect_bytes` pass over the exact bytes that are stored. Registry
-version 1 does not persist inspection diagnostics or extracted strings; those
-are recomputable from the stored bytes and belong to the Milestone 3 evidence
-model.
+`gem_core::inspect_bytes` pass over the exact bytes that are stored.
+Milestone 3 adds evidence persistence (`analyses`, `artifacts`, `observations`,
+`observation_locations`, `relationships`, `relationship_evidence`) keyed to
+registered samples via foreign keys.
 
 ### Import invariants
 
@@ -72,9 +74,11 @@ model.
    verifying the winning row's stored bytes and reporting `duplicate`.
 7. Failure paths remove newly created content when no row references it.
 
-## SQLite schema (version 1)
+## SQLite schema (version 2)
 
-Schema version is stored in `PRAGMA user_version` and is currently `1`.
+Schema version is stored in `PRAGMA user_version` (`DB_SCHEMA_VERSION = 2`).
+
+### Version 1 table (`samples`)
 
 ```sql
 CREATE TABLE samples (
@@ -102,25 +106,54 @@ CREATE TABLE samples (
 | `original_path` | Source path supplied at import time |
 | `imported_at_unix` | Observed import time in Unix seconds |
 
+### Version 2 tables (Milestone 3 evidence and provenance)
+
+- `analyses`: primary key `analysis_id`, foreign key `sample_sha256 -> samples(sha256)`,
+  source provenance (`source_kind`, `source_name`, `source_version`, `analyst`,
+  `command_or_method`, `configuration_json`), ingestion provenance (`bundle_sha256`,
+  `bundle_size_bytes`, `bundle_original_path`, `imported_at_unix`), `created_at_unix`,
+  and `notes`.
+- `artifacts`: composite primary key `(analysis_id, artifact_id)`, foreign keys to
+  `analyses` and `samples`, `kind`, `label`, original artifact `sha256` and
+  `size_bytes`, `media_type`, `original_path`, `notes`, `sequence_index`.
+- `observations`: composite primary key `(analysis_id, observation_id)`, foreign keys
+  to `analyses` and `samples`, `observation_type`, `custom_type`, `value`, `raw_value`,
+  `normalized_value`, `attributes_json`, `confidence`, `verification_status`,
+  `limitations_json`, `provenance_json`, `sequence_index`.
+- `observation_locations`: composite primary key `(analysis_id, observation_id, location_index)`,
+  foreign key to `observations`, 16-hex-digit `u64` columns (`file_offset`,
+  `virtual_address`, `rva`, `size_bytes`), `section_name`, `function_name`,
+  `artifact_sha256`, `detail`.
+- `relationships`: composite primary key `(analysis_id, relationship_id)`, foreign keys
+  to `analyses` and `samples` (`source_sample_sha256`, optional `target_sample_sha256`),
+  `relationship_type`, `custom_type`, `method`, `match_precision`, `missing_evidence_json`,
+  `non_conclusions_json`, `confidence`, `verification_status`, `notes`, `sequence_index`.
+- `relationship_evidence`: composite primary key `(analysis_id, relationship_id, target_analysis_id, observation_id)`,
+  enforcing foreign keys to both `relationships` and `observations`.
+
 Schema notes:
 
 - `STRICT` tables reject type mismatches; SQLite 3.45.3 is bundled and supports
   this (introduced in 3.37).
-- `PRAGMA foreign_keys = ON` is set on every connection. Version 1 has no
-  foreign keys; the setting is ready for Milestone 3.
+- `PRAGMA foreign_keys = ON` is set on every connection and enforced across all
+  version 2 evidence tables (`ON DELETE RESTRICT`).
 - `journal_mode = WAL`, `synchronous = FULL`, and a 5000 ms busy timeout are set
   at open time.
-- There is no redundant index on `sha256`; the primary key already provides one.
-- `size_bytes` is read back through a checked `i64` → `u64` conversion, and
-  `bits` through a checked `i64` → `u8` conversion.
+- Numeric location fields (`file_offset`, `virtual_address`, `rva`, `size_bytes`)
+  are stored as zero-padded 16-character lowercase hex `TEXT` so full 64-bit
+  unsigned addresses (including high-half addresses) are preserved losslessly
+  and sort identically to unsigned integers.
 
 ## Migration policy
 
-- A database with `user_version = 0` receives the version 1 schema in a
-  transaction, and the pragma is set to `1`.
-- A database with `user_version = 1` is used as-is.
+- A database with `user_version = 0` receives both version 1 and version 2
+  schemas in one transaction, and `user_version` is set to `2`.
+- A database with `user_version = 1` receives the version 2 schema in one
+  transaction (preserving all existing `samples` rows), and `user_version` is
+  set to `2`.
+- A database with `user_version = 2` is used as-is.
 - A database with a higher version is refused with
-  `registry schema version N is not supported; this build supports version 1`.
+  `registry schema version N is not supported; this build supports version 2`.
 - Schema changes bump `DB_SCHEMA_VERSION`, add an explicit migration path, and
   update this document. Registry JSON changes bump `REGISTRY_SCHEMA_VERSION`.
 

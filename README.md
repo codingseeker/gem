@@ -4,11 +4,12 @@ GEM is an offline-first research engine for inspecting PE and ELF binaries and
 connecting evidence across samples. It complements specialist tools instead of
 replacing them, and it never executes a sample.
 
-**Status:** Milestones 0–2 are implemented. GEM can identify, hash, inspect, and
+**Status:** Milestones 0–3 are implemented. GEM can identify, hash, inspect, and
 extract strings from harmless PE32, PE32+, and ELF fixtures; register samples in
-a local SQLite-backed, content-addressed store; list and show them; and verify
-stored bytes against recorded digests. Evidence storage, comparison, and tool
-imports are later milestones.
+a local SQLite-backed, content-addressed store; verify stored bytes against
+recorded digests; and ingest, persist, query, and deterministically export
+versioned evidence and provenance bundles. Cross-sample comparison and external
+tool adapters are later milestones.
 
 See [`context.md`](context.md) for product principles and [`todo.md`](todo.md)
 for the full milestone plan.
@@ -80,6 +81,28 @@ gem sample verify
 gem sample verify <sha256> --json
 ```
 
+### Evidence & provenance
+
+```bash
+# Run native inspection on a verified stored sample and persist as an analysis
+gem evidence inspect <sha256> --analysis-id pe-native-1
+
+# Ingest an external versioned Evidence JSON v1 bundle
+gem evidence import evidence.json --json
+
+# List analyses and inspect provenance + artifacts
+gem evidence analyses --sample <sha256>
+gem evidence show pe-native-1
+
+# Query observations and relationships with provenance
+gem evidence observations --sample <sha256> --type import --status verified --json
+gem evidence relationships --analysis <analysis_id> --json
+
+# Retrieve verification status counts and export deterministic Evidence JSON v1
+gem evidence status --sample <sha256> --json
+gem evidence export pe-native-1
+```
+
 Registry commands accept `--data-dir <path>` (global to `gem sample`). The data
 root is resolved in this order:
 
@@ -132,12 +155,14 @@ JSON contracts:
 
 - Inspection: [`docs/inspection-schema-v1.md`](docs/inspection-schema-v1.md)
 - Registry and storage: [`docs/registry-schema-v1.md`](docs/registry-schema-v1.md)
+- Evidence and provenance: [`docs/evidence-schema-v1.md`](docs/evidence-schema-v1.md)
 
 ## Repository layout
 
 ```text
-crates/gem-core/       Parsing, normalization, hashing, string extraction
+crates/gem-core/       Parsing, normalization, hashing, string extraction, evidence model
   src/model.rs         Versioned serializable report model
+  src/evidence.rs      Evidence & provenance domain model, validation, report conversion
   src/inspect.rs       Orchestration and bounded file reading
   src/identify.rs      Magic-based format identification
   src/pe.rs            PE normalization with goblin
@@ -145,11 +170,12 @@ crates/gem-core/       Parsing, normalization, hashing, string extraction
   src/strings.rs       Bounded string extraction
   src/hash.rs          Streaming and in-memory SHA-256
   src/error.rs         Structured operational errors
-crates/gem-store/      SQLite registry and content-addressed storage
-  src/model.rs         Sample records, import outcomes, verification results
+crates/gem-store/      SQLite registry, evidence persistence, content-addressed storage
+  src/model.rs         Sample, analysis, artifact, observation, relationship records
   src/paths.rs         Digest layout and path-safety checks
-  src/registry.rs      Schema, migrations, import, lookup, verification
-  src/error.rs         Structured storage errors
+  src/registry.rs      Schema v1, migrations, import, lookup, verification
+  src/evidence.rs      Schema v2 evidence tables, ingestion, retrieval
+  src/error.rs         Structured storage and evidence errors
 crates/gem-cli/        `gem` binary
 docs/                  Environment, architecture, schema, and phase reports
 fixtures/              Harmless PE/ELF fixtures and their generators
@@ -192,8 +218,8 @@ never runs these binaries. See [`fixtures/README.md`](fixtures/README.md).
   imports.
 - Strings are printable ASCII only (no Latin-1 or arbitrary UTF-8 detection) and
   are not decoded from compressed or packed data.
-- The registry records metadata and bytes only; observations, analyses, and
-  relationships arrive with Milestone 3.
+- The registry stores samples and Milestone 3 evidence/provenance records;
+  cross-sample feature normalization and comparison belong to Milestone 4.
 - Sample deletion, garbage collection, and multi-process stress testing are not
   implemented. SQLite enforces uniqueness and uses a busy timeout, but
   concurrent imports have not been load-tested.
@@ -201,10 +227,11 @@ never runs these binaries. See [`fixtures/README.md`](fixtures/README.md).
   automatically; re-importing matching content is the only adoption path.
 - One parser (goblin) is used per format; cross-parser disagreement analysis is
   future research.
-- No tool integrations yet (YARA, capa, Ghidra).
+- No external tool integrations yet (YARA, capa, Ghidra).
 
-Milestone 0–2 findings and baselines are in
+Milestone 0–3 findings and baselines are in
 [`docs/phase0-environment.md`](docs/phase0-environment.md),
 [`docs/architecture.md`](docs/architecture.md),
-[`docs/phase1-report.md`](docs/phase1-report.md), and
-[`docs/phase2-report.md`](docs/phase2-report.md).
+[`docs/phase1-report.md`](docs/phase1-report.md),
+[`docs/phase2-report.md`](docs/phase2-report.md), and
+[`docs/phase3-report.md`](docs/phase3-report.md).

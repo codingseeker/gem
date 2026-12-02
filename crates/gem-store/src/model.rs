@@ -4,10 +4,14 @@
 //! Metadata lives in SQLite; binary content lives in the content-addressed
 //! file store. Both are linked only by the digest-derived storage path.
 
+use gem_core::{
+    ArtifactEntity, Confidence, EvidenceBundle, ObservationEntity, ObservationType,
+    RelationshipEntity, SourceProvenance, VerificationStatus,
+};
 use serde::{Deserialize, Serialize};
 
-/// Version of the registry JSON output schema.
 pub const REGISTRY_SCHEMA_VERSION: u32 = 1;
+pub const DEFAULT_MAX_EVIDENCE_FILE_SIZE: u64 = 64 * 1024 * 1024;
 
 /// Metadata recorded for one registered sample.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,4 +83,92 @@ pub struct Verification {
     pub intact: bool,
     /// Concrete reasons for a failed verification, in deterministic order.
     pub problems: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredAnalysis {
+    pub analysis_id: String,
+    pub sample_sha256: String,
+    pub schema_version: u32,
+    pub source: SourceProvenance,
+    pub bundle_sha256: String,
+    pub bundle_size_bytes: u64,
+    pub bundle_original_path: Option<String>,
+    pub created_at_unix: Option<i64>,
+    pub imported_at_unix: i64,
+    pub notes: Option<String>,
+    pub artifact_count: u64,
+    pub observation_count: u64,
+    pub relationship_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceImportOutcome {
+    pub analysis: StoredAnalysis,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredArtifact {
+    pub analysis_id: String,
+    pub sample_sha256: String,
+    pub artifact: ArtifactEntity,
+    pub source: SourceProvenance,
+    pub bundle_sha256: String,
+    pub imported_at_unix: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ObservationFilter {
+    pub observation_type: Option<ObservationType>,
+    pub verification_status: Option<VerificationStatus>,
+    pub confidence: Option<Confidence>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredObservation {
+    pub analysis_id: String,
+    pub sample_sha256: String,
+    pub observation: ObservationEntity,
+    pub source: SourceProvenance,
+    pub bundle_sha256: String,
+    pub imported_at_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredRelationship {
+    pub analysis_id: String,
+    pub relationship: RelationshipEntity,
+    pub source: SourceProvenance,
+    pub bundle_sha256: String,
+    pub imported_at_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedAnalysis {
+    pub analysis: StoredAnalysis,
+    pub bundle: EvidenceBundle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusCount {
+    pub status: VerificationStatus,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfidenceCount {
+    pub confidence: Confidence,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceVerificationSummary {
+    pub sample_sha256: Option<String>,
+    pub analysis_id: Option<String>,
+    pub total_observations: u64,
+    pub total_relationships: u64,
+    pub observations_by_status: Vec<StatusCount>,
+    pub observations_by_confidence: Vec<ConfidenceCount>,
+    pub relationships_by_status: Vec<StatusCount>,
+    pub relationships_by_confidence: Vec<ConfidenceCount>,
 }

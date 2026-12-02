@@ -7,12 +7,18 @@
 #![forbid(unsafe_code)]
 
 pub mod error;
+mod evidence;
 pub mod model;
 pub mod paths;
 mod registry;
 
 pub use error::StoreError;
-pub use model::{ImportOutcome, ImportStatus, REGISTRY_SCHEMA_VERSION, SampleRecord, Verification};
+pub use model::{
+    ConfidenceCount, DEFAULT_MAX_EVIDENCE_FILE_SIZE, EvidenceImportOutcome,
+    EvidenceVerificationSummary, ExportedAnalysis, ImportOutcome, ImportStatus, ObservationFilter,
+    REGISTRY_SCHEMA_VERSION, SampleRecord, StatusCount, StoredAnalysis, StoredArtifact,
+    StoredObservation, StoredRelationship, Verification,
+};
 pub use paths::{
     SAMPLES_DIR, is_lower_hex_sha256, resolve_storage_path, storage_relative_path,
     storage_relative_string, validate_sha256,

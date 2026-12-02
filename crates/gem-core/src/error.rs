@@ -25,6 +25,12 @@ pub enum GemError {
 
     #[error("invalid inspection options: {0}")]
     InvalidOptions(String),
+
+    #[error("unsupported evidence schema version {found}; this build supports version {supported}")]
+    UnsupportedEvidenceSchema { found: u64, supported: u32 },
+
+    #[error("invalid evidence bundle: {0}")]
+    InvalidEvidence(String),
 }
 
 impl GemError {

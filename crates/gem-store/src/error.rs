@@ -71,6 +71,35 @@ pub enum StoreError {
         "registry schema version {found} is not supported; this build supports version {supported}"
     )]
     SchemaVersion { found: i64, supported: i64 },
+
+    #[error(
+        "analysis {analysis_id:?} already exists (recorded bundle {existing_bundle_sha256}, incoming bundle {incoming_bundle_sha256}); refusing to overwrite"
+    )]
+    DuplicateAnalysis {
+        analysis_id: String,
+        existing_bundle_sha256: String,
+        incoming_bundle_sha256: String,
+    },
+
+    #[error("analysis {analysis_id:?} is not registered")]
+    AnalysisNotFound { analysis_id: String },
+
+    #[error("sample metadata mismatch for {sha256}: {detail}")]
+    SampleMetadataMismatch { sha256: String, detail: String },
+
+    #[error(
+        "relationship references unknown observation {observation_id:?} in analysis {analysis_id:?}"
+    )]
+    UnknownObservationRef {
+        analysis_id: String,
+        observation_id: String,
+    },
+
+    #[error("invalid identifier {value:?}: {detail}")]
+    InvalidIdentifier { value: String, detail: String },
+
+    #[error("corrupt stored JSON in {context}: {detail}")]
+    InvalidStoredJson { context: String, detail: String },
 }
 
 impl StoreError {

@@ -24,7 +24,7 @@ use crate::paths::{
 pub const DATABASE_FILENAME: &str = "registry.sqlite3";
 
 /// Schema version stored in SQLite's `user_version` pragma.
-pub const DB_SCHEMA_VERSION: i64 = 1;
+pub const DB_SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE samples (
@@ -48,8 +48,8 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// A local sample registry.
 #[derive(Debug)]
 pub struct Registry {
-    root: PathBuf,
-    connection: Connection,
+    pub(crate) root: PathBuf,
+    pub(crate) connection: Connection,
 }
 
 impl Registry {
@@ -237,7 +237,7 @@ impl Registry {
             .collect()
     }
 
-    fn verify_record(&self, sample: &SampleRecord) -> Result<Verification, StoreError> {
+    pub(crate) fn verify_record(&self, sample: &SampleRecord) -> Result<Verification, StoreError> {
         let absolute = resolve_storage_path(&self.root, &sample.storage_path)?;
 
         // Do not read through a storage directory that became a symlink after
@@ -269,16 +269,21 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
             supported: DB_SCHEMA_VERSION,
         });
     }
-    if version == 0 {
+    if version < DB_SCHEMA_VERSION {
         let transaction = connection.transaction()?;
-        transaction.execute_batch(SCHEMA_V1)?;
+        if version == 0 {
+            transaction.execute_batch(SCHEMA_V1)?;
+        }
+        if version < 2 {
+            transaction.execute_batch(crate::evidence::SCHEMA_V2)?;
+        }
         transaction.pragma_update(None, "user_version", DB_SCHEMA_VERSION)?;
         transaction.commit()?;
     }
     Ok(())
 }
 
-fn map_sample(row: &Row<'_>) -> rusqlite::Result<SampleRecord> {
+pub(crate) fn map_sample(row: &Row<'_>) -> rusqlite::Result<SampleRecord> {
     let size_bytes: i64 = row.get(1)?;
     let bits: Option<i64> = row.get(4)?;
     Ok(SampleRecord {
@@ -412,7 +417,7 @@ fn inspect_stored_file(
     Ok(state)
 }
 
-fn read_source(source: &Path, max_file_size: u64) -> Result<Vec<u8>, StoreError> {
+pub(crate) fn read_source(source: &Path, max_file_size: u64) -> Result<Vec<u8>, StoreError> {
     let link_metadata =
         fs::symlink_metadata(source).map_err(|error| StoreError::read(source, error))?;
     if link_metadata.file_type().is_symlink() {
@@ -532,7 +537,7 @@ fn is_unique_violation(error: &rusqlite::Error) -> bool {
     )
 }
 
-fn now_unix() -> i64 {
+pub(crate) fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| {

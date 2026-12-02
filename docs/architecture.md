@@ -1,7 +1,8 @@
 # GEM Architecture and Conventions
 
-Status: baseline adopted 2026-12-02. This document records the decisions used to
-implement Milestones 0–2 and the boundaries later milestones should respect.
+Status: updated for Milestone 3 (2026-12-02). This document records the decisions
+used to implement Milestones 0–3 and the boundaries later milestones should
+respect.
 
 ## 1. Scope and principles
 
@@ -41,15 +42,17 @@ depend on core/store domain types, not on the CLI.
 | `elf` | ELF parsing and normalization through `goblin` |
 | `strings` | Bounded ASCII/UTF-16LE extraction |
 | `inspect` | Bounded reads and orchestration into `InspectionReport` |
+| `evidence` | Versioned evidence domain model, validation, and report conversion |
 
 ### Module boundaries (`gem-store`)
 
 | Module | Responsibility |
 |---|---|
-| `model` | Sample records, import outcomes, verification results |
-| `error` | Structured storage errors (`StoreError`) |
+| `model` | Sample, analysis, artifact, observation, relationship, and verification records |
+| `error` | Structured storage and evidence ingestion errors (`StoreError`) |
 | `paths` | Digest-based layout, path traversal checks, directory safety |
-| `registry` | SQLite schema/migrations, import, lookup, listing, verification |
+| `registry` | SQLite schema/migrations, sample import, lookup, listing, verification |
+| `evidence` | SQLite v2 evidence schema, transactional ingestion, and deterministic retrieval |
 
 ### Module boundaries (`gem-cli`)
 
@@ -58,6 +61,7 @@ depend on core/store domain types, not on the CLI.
 | `cli` | Clap definitions and option shapes |
 | `output` | Human-readable inspection formatting |
 | `sample` | Registry command handlers and human/JSON output |
+| `evidence` | Evidence ingestion, inspection recording, query, and export handlers |
 | `main` | Dispatch, writer setup, exit codes, broken-pipe handling |
 
 ## 3. Data flow
@@ -243,6 +247,31 @@ provenance and is never used to build a path.
 - **Consequence:** schema changes bump the relevant version and update the
   document and tests in the same change.
 
+### ADR-013: Versioned evidence model and `gem-core` ownership
+
+- **Status:** accepted (Milestone 3).
+- **Decision:** place the Evidence & Provenance domain model (`EvidenceBundle`,
+  `AnalysisEntity`, `ArtifactEntity`, `ObservationEntity`, `SourceLocation`,
+  `RelationshipEntity`, `Confidence`, `VerificationStatus`), JSON validation, and
+  `evidence_from_inspection` in `gem-core::evidence` with schema version `1`
+  documented in [`evidence-schema-v1.md`](evidence-schema-v1.md).
+- **Rationale:** future comparison (Milestone 4) and static analysis adapters
+  (Milestone 5) need shared evidence types and validation without depending on
+  SQLite or the CLI.
+
+### ADR-014: SQLite v2 evidence persistence and non-overwrite policy
+
+- **Status:** accepted (Milestone 3).
+- **Decision:** bump `DB_SCHEMA_VERSION` to `2`, adding `analyses`, `artifacts`,
+  `observations`, `observation_locations`, `relationships`, and
+  `relationship_evidence` with `PRAGMA foreign_keys = ON` and `ON DELETE RESTRICT`.
+  Evidence ingestion hashes the raw payload (`bundle_sha256`), validates all
+  sample and observation references inside one transaction, and rejects any
+  duplicate `analysis_id` with `StoreError::DuplicateAnalysis`.
+- **Rationale:** silent overwrites or dangling references corrupt research
+  traceability. Every relationship must cite at least one supporting observation,
+  and every analysis preserves original artifact hashes and source metadata.
+
 ## 5. Determinism rules
 
 - Arrays preserve parser or on-disk order (sections, segments, imports, exports,
@@ -302,11 +331,11 @@ the report itself was produced; broken pipes after successful output exit 0.
 
 ## 8. Deferred decisions
 
-- Evidence, observation, and relationship schemas (Milestone 3).
+- Feature normalization and cross-sample comparison engine (Milestone 4).
 - Sample deletion, garbage collection, and registry compaction (not scheduled).
 - Multi-process/locking stress testing beyond SQLite's own locking (Milestone
   10 security review).
-- Adapter interface and tool-version provenance (Milestone 5).
+- Adapter interface and tool-version provenance for YARA/capa/Ghidra (Milestone 5).
 - Function-level identity and comparison (Milestone 6).
 - Native research module boundaries and any justified `unsafe` isolation
   (Milestone 7).

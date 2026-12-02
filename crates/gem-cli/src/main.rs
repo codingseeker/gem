@@ -1,6 +1,7 @@
 //! GEM command-line entry point.
 
 mod cli;
+mod evidence;
 mod output;
 mod sample;
 
@@ -96,13 +97,14 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
             ExitCode::SUCCESS
         }
         Command::Sample(args) => sample::run(args, &mut out)?,
+        Command::Evidence(args) => evidence::run(args, &mut out)?,
     };
 
     out.flush()?;
     Ok(code)
 }
 
-fn build_options(
+pub(crate) fn build_options(
     strings: &StringOptions,
     limits: &LimitOptions,
     include_strings: bool,

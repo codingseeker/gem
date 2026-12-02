@@ -217,7 +217,7 @@ fn root_display(registry: &Registry) -> String {
 /// Precedence: `--data-dir`, `GEM_DATA_DIR`, `$XDG_DATA_HOME/gem`,
 /// `$HOME/.local/share/gem`, then `./data`. User-level defaults keep samples
 /// outside the Git working tree.
-fn resolve_data_root(explicit: Option<PathBuf>) -> PathBuf {
+pub(crate) fn resolve_data_root(explicit: Option<PathBuf>) -> PathBuf {
     if let Some(path) = explicit {
         return path;
     }
