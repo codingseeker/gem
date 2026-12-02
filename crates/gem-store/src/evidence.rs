@@ -734,20 +734,20 @@ impl Registry {
         })
     }
 
-    fn require_sample(&self, sha256: &str) -> Result<SampleRecord, StoreError> {
+    pub(crate) fn require_sample(&self, sha256: &str) -> Result<SampleRecord, StoreError> {
         self.find(sha256)?.ok_or_else(|| StoreError::NotFound {
             sha256: sha256.to_string(),
         })
     }
 
-    fn require_analysis(&self, analysis_id: &str) -> Result<StoredAnalysis, StoreError> {
+    pub(crate) fn require_analysis(&self, analysis_id: &str) -> Result<StoredAnalysis, StoreError> {
         self.get_analysis(analysis_id)?
             .ok_or_else(|| StoreError::AnalysisNotFound {
                 analysis_id: analysis_id.to_string(),
             })
     }
 
-    fn query_observations(
+    pub(crate) fn query_observations(
         &self,
         sample_sha256: Option<&str>,
         analysis_id: Option<&str>,

@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod compare;
 pub mod elf;
 pub mod error;
 pub mod evidence;
@@ -13,9 +14,19 @@ pub mod hash;
 pub mod identify;
 pub mod inspect;
 pub mod model;
+pub mod normalize;
 pub mod pe;
 pub mod strings;
 
+pub use compare::{
+    COMPARISON_SCHEMA_VERSION, ComparableObservation, ComparedSampleSummary,
+    ComparisonMethodDescription, ComparisonOptions, ComparisonReport, ComparisonScope,
+    ComparisonSummary, DEFAULT_MAX_SUPPORTING_PER_MATCH, DuplicateBinaryGroup,
+    MAX_COMPARISON_SAMPLES, MissingEvidenceItem, SampleEvidenceInput, SharedFeatureMatch,
+    StructuralComparisonSummary, StructuralDifference, StructuralFacetMatch,
+    SupportingEvidenceLink, UniqueFeatureEntry, compare_reports, compare_samples,
+    sample_input_from_bundle, sample_input_from_report,
+};
 pub use error::GemError;
 pub use evidence::{
     AnalysisEntity, ArtifactEntity, ArtifactKind, Confidence, EVIDENCE_SCHEMA_VERSION,
@@ -28,4 +39,8 @@ pub use hash::{sha256_file, sha256_hex, sha256_reader};
 pub use identify::{Identification, identify};
 pub use inspect::{inspect_bytes, inspect_file};
 pub use model::*;
+pub use normalize::{
+    FeatureKind, NormalizedFeature, normalize_import, normalize_library, normalize_observation,
+    normalize_parts, normalize_query_value, normalize_string, normalize_symbol,
+};
 pub use strings::{StringScanOptions, extract_strings};

@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+mod compare;
 pub mod error;
 mod evidence;
 pub mod model;
@@ -15,9 +16,11 @@ mod registry;
 pub use error::StoreError;
 pub use model::{
     ConfidenceCount, DEFAULT_MAX_EVIDENCE_FILE_SIZE, EvidenceImportOutcome,
-    EvidenceVerificationSummary, ExportedAnalysis, ImportOutcome, ImportStatus, ObservationFilter,
-    REGISTRY_SCHEMA_VERSION, SampleRecord, StatusCount, StoredAnalysis, StoredArtifact,
-    StoredObservation, StoredRelationship, Verification,
+    EvidenceVerificationSummary, ExportedAnalysis, FeatureMatchMode, FeatureSampleMatch,
+    FeatureSearchQuery, FeatureSearchReport, ImportOutcome, ImportStatus, ObservationFilter,
+    ObservationSearchHit, ObservationSearchQuery, REGISTRY_SCHEMA_VERSION, SampleRecord,
+    SharedSamplePeer, SharedWithSampleReport, StatusCount, StoredAnalysis, StoredArtifact,
+    StoredObservation, StoredRelationship, ValueMatchMode, Verification,
 };
 pub use paths::{
     SAMPLES_DIR, is_lower_hex_sha256, resolve_storage_path, storage_relative_path,

@@ -1297,6 +1297,14 @@ pub fn evidence_from_inspection(
         });
     }
 
+    for observation in &mut observations {
+        if observation.normalized_value.is_none()
+            && let Some(normalized) = crate::normalize::normalize_observation(observation)
+        {
+            observation.normalized_value = Some(normalized.normalized_value);
+        }
+    }
+
     let artifacts = match inspection_artifact {
         Some(artifact) => vec![artifact],
         None => Vec::new(),

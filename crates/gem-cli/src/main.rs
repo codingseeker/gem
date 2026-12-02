@@ -1,8 +1,10 @@
 //! GEM command-line entry point.
 
 mod cli;
+mod compare;
 mod evidence;
 mod output;
+mod query;
 mod sample;
 
 use std::error::Error;
@@ -98,6 +100,8 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
         }
         Command::Sample(args) => sample::run(args, &mut out)?,
         Command::Evidence(args) => evidence::run(args, &mut out)?,
+        Command::Compare(args) => compare::run(args, &mut out)?,
+        Command::Query(args) => query::run(args, &mut out)?,
     };
 
     out.flush()?;

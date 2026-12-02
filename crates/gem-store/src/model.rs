@@ -5,8 +5,9 @@
 //! file store. Both are linked only by the digest-derived storage path.
 
 use gem_core::{
-    ArtifactEntity, Confidence, EvidenceBundle, ObservationEntity, ObservationType,
-    RelationshipEntity, SourceProvenance, VerificationStatus,
+    ArtifactEntity, Confidence, EvidenceBundle, FeatureKind, MatchPrecision, MissingEvidenceItem,
+    NormalizedFeature, ObservationEntity, ObservationType, RelationshipEntity, SharedFeatureMatch,
+    SourceProvenance, SupportingEvidenceLink, VerificationStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -171,4 +172,86 @@ pub struct EvidenceVerificationSummary {
     pub observations_by_confidence: Vec<ConfidenceCount>,
     pub relationships_by_status: Vec<StatusCount>,
     pub relationships_by_confidence: Vec<ConfidenceCount>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueMatchMode {
+    Exact,
+    Normalized,
+    #[default]
+    Contains,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeatureMatchMode {
+    Exact,
+    Normalized,
+    #[default]
+    Both,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ObservationSearchQuery {
+    pub sample_sha256: Option<String>,
+    pub analysis_id: Option<String>,
+    pub observation_type: Option<ObservationType>,
+    pub value_query: Option<String>,
+    pub match_mode: ValueMatchMode,
+    pub verification_status: Option<VerificationStatus>,
+    pub confidence: Option<Confidence>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservationSearchHit {
+    pub stored: StoredObservation,
+    pub normalized: Option<NormalizedFeature>,
+    pub match_precision: Option<MatchPrecision>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeatureSearchQuery {
+    pub feature_kind: FeatureKind,
+    pub value: String,
+    pub match_mode: FeatureMatchMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeatureSampleMatch {
+    pub sample: SampleRecord,
+    pub match_precision: MatchPrecision,
+    pub raw_values: Vec<String>,
+    pub supporting_observations: Vec<SupportingEvidenceLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeatureSearchReport {
+    pub feature_kind: FeatureKind,
+    pub raw_query: String,
+    pub normalized_query: String,
+    pub normalization_rule: String,
+    pub match_mode: FeatureMatchMode,
+    pub matching_samples: Vec<FeatureSampleMatch>,
+    pub non_conclusions: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedSamplePeer {
+    pub sample: SampleRecord,
+    pub shared_feature_count: usize,
+    pub exact_match_count: usize,
+    pub normalized_match_count: usize,
+    pub shared_features: Vec<SharedFeatureMatch>,
+    pub missing_evidence: Vec<MissingEvidenceItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedWithSampleReport {
+    pub target_sample: SampleRecord,
+    pub compared_sample_count: usize,
+    pub peers: Vec<SharedSamplePeer>,
+    pub target_missing_evidence: Vec<MissingEvidenceItem>,
+    pub non_conclusions: Vec<String>,
 }

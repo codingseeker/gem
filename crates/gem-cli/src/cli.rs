@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use gem_core::{
     Confidence, DEFAULT_MAX_FILE_SIZE, DEFAULT_MAX_STRING_LENGTH, DEFAULT_MAX_STRINGS,
-    DEFAULT_MIN_STRING_LENGTH, ObservationType, VerificationStatus,
+    DEFAULT_MIN_STRING_LENGTH, FeatureKind, ObservationType, VerificationStatus,
 };
-use gem_store::DEFAULT_MAX_EVIDENCE_FILE_SIZE;
+use gem_store::{DEFAULT_MAX_EVIDENCE_FILE_SIZE, FeatureMatchMode, ValueMatchMode};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -37,6 +37,8 @@ pub(crate) enum Command {
     Sample(SampleArgs),
     /// Ingest, inspect, query, and export evidence and provenance.
     Evidence(EvidenceArgs),
+    Compare(CompareArgs),
+    Query(QueryArgs),
 }
 
 #[derive(Debug, Args)]
@@ -421,6 +423,231 @@ impl From<ConfidenceArg> for Confidence {
             ConfidenceArg::Medium => Self::Medium,
             ConfidenceArg::Low => Self::Low,
             ConfidenceArg::Uncertain => Self::Uncertain,
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CompareArgs {
+    #[arg(long, global = true)]
+    pub(crate) data_dir: Option<PathBuf>,
+
+    #[command(subcommand)]
+    pub(crate) action: CompareCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum CompareCommand {
+    Samples(CompareSamplesArgs),
+    Files(CompareFilesArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CompareFilterOptions {
+    #[arg(long = "type", value_enum)]
+    pub(crate) feature_types: Vec<FeatureKindArg>,
+
+    #[arg(long)]
+    pub(crate) exact_only: bool,
+
+    #[arg(long)]
+    pub(crate) normalized_only: bool,
+
+    #[arg(long)]
+    pub(crate) no_unique: bool,
+
+    #[arg(long)]
+    pub(crate) no_structural: bool,
+
+    #[arg(long)]
+    pub(crate) max_supporting: Option<usize>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CompareSamplesArgs {
+    pub(crate) sha256s: Vec<String>,
+
+    #[arg(long)]
+    pub(crate) all: bool,
+
+    #[command(flatten)]
+    pub(crate) filters: CompareFilterOptions,
+
+    #[arg(long)]
+    pub(crate) output: Option<PathBuf>,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CompareFilesArgs {
+    #[arg(required = true)]
+    pub(crate) paths: Vec<PathBuf>,
+
+    #[arg(long)]
+    pub(crate) no_strings: bool,
+
+    #[command(flatten)]
+    pub(crate) strings: StringOptions,
+
+    #[command(flatten)]
+    pub(crate) limits: LimitOptions,
+
+    #[command(flatten)]
+    pub(crate) filters: CompareFilterOptions,
+
+    #[arg(long)]
+    pub(crate) output: Option<PathBuf>,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct QueryArgs {
+    #[arg(long, global = true)]
+    pub(crate) data_dir: Option<PathBuf>,
+
+    #[command(subcommand)]
+    pub(crate) action: QueryCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum QueryCommand {
+    Observations(QueryObservationsArgs),
+    Feature(QueryFeatureArgs),
+    Shared(QuerySharedArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct QueryObservationsArgs {
+    #[arg(long)]
+    pub(crate) sample: Option<String>,
+
+    #[arg(long)]
+    pub(crate) analysis: Option<String>,
+
+    #[arg(long = "type", value_enum)]
+    pub(crate) observation_type: Option<ObservationTypeArg>,
+
+    #[arg(long)]
+    pub(crate) value: Option<String>,
+
+    #[arg(long = "match", value_enum, default_value_t = ValueMatchModeArg::Contains)]
+    pub(crate) match_mode: ValueMatchModeArg,
+
+    #[arg(long, value_enum)]
+    pub(crate) status: Option<VerificationStatusArg>,
+
+    #[arg(long, value_enum)]
+    pub(crate) confidence: Option<ConfidenceArg>,
+
+    #[arg(long)]
+    pub(crate) limit: Option<usize>,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct QueryFeatureArgs {
+    #[arg(long = "type", value_enum)]
+    pub(crate) feature_type: FeatureKindArg,
+
+    #[arg(long)]
+    pub(crate) value: String,
+
+    #[arg(long = "match", value_enum, default_value_t = FeatureMatchModeArg::Both)]
+    pub(crate) match_mode: FeatureMatchModeArg,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct QuerySharedArgs {
+    pub(crate) sha256: String,
+
+    #[arg(long = "type", value_enum)]
+    pub(crate) feature_types: Vec<FeatureKindArg>,
+
+    #[arg(long)]
+    pub(crate) exact_only: bool,
+
+    #[arg(long)]
+    pub(crate) normalized_only: bool,
+
+    #[arg(long)]
+    pub(crate) output: Option<PathBuf>,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum FeatureKindArg {
+    FormatMetadata,
+    Section,
+    Segment,
+    EntryPoint,
+    Library,
+    Import,
+    Export,
+    Symbol,
+    String,
+    Capability,
+    RuleMatch,
+}
+
+impl From<FeatureKindArg> for FeatureKind {
+    fn from(value: FeatureKindArg) -> Self {
+        match value {
+            FeatureKindArg::FormatMetadata => Self::FormatMetadata,
+            FeatureKindArg::Section => Self::Section,
+            FeatureKindArg::Segment => Self::Segment,
+            FeatureKindArg::EntryPoint => Self::EntryPoint,
+            FeatureKindArg::Library => Self::Library,
+            FeatureKindArg::Import => Self::Import,
+            FeatureKindArg::Export => Self::Export,
+            FeatureKindArg::Symbol => Self::Symbol,
+            FeatureKindArg::String => Self::String,
+            FeatureKindArg::Capability => Self::Capability,
+            FeatureKindArg::RuleMatch => Self::RuleMatch,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ValueMatchModeArg {
+    Exact,
+    Normalized,
+    Contains,
+}
+
+impl From<ValueMatchModeArg> for ValueMatchMode {
+    fn from(value: ValueMatchModeArg) -> Self {
+        match value {
+            ValueMatchModeArg::Exact => Self::Exact,
+            ValueMatchModeArg::Normalized => Self::Normalized,
+            ValueMatchModeArg::Contains => Self::Contains,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum FeatureMatchModeArg {
+    Exact,
+    Normalized,
+    Both,
+}
+
+impl From<FeatureMatchModeArg> for FeatureMatchMode {
+    fn from(value: FeatureMatchModeArg) -> Self {
+        match value {
+            FeatureMatchModeArg::Exact => Self::Exact,
+            FeatureMatchModeArg::Normalized => Self::Normalized,
+            FeatureMatchModeArg::Both => Self::Both,
         }
     }
 }

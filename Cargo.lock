@@ -202,6 +202,7 @@ dependencies = [
  "clap",
  "gem-core",
  "gem-store",
+ "serde",
  "serde_json",
 ]
 

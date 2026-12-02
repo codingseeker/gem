@@ -4,12 +4,14 @@ GEM is an offline-first research engine for inspecting PE and ELF binaries and
 connecting evidence across samples. It complements specialist tools instead of
 replacing them, and it never executes a sample.
 
-**Status:** Milestones 0–3 are implemented. GEM can identify, hash, inspect, and
+**Status:** Milestones 0–4 are implemented. GEM can identify, hash, inspect, and
 extract strings from harmless PE32, PE32+, and ELF fixtures; register samples in
 a local SQLite-backed, content-addressed store; verify stored bytes against
 recorded digests; and ingest, persist, query, and deterministically export
-versioned evidence and provenance bundles. Cross-sample comparison and external
-tool adapters are later milestones.
+versioned evidence and provenance bundles. It can compare binaries and stored
+evidence across samples, explain matches with their supporting observations,
+search observations and features, and report missing evidence and limitations.
+External tool adapters are a later milestone.
 
 See [`context.md`](context.md) for product principles and [`todo.md`](todo.md)
 for the full milestone plan.
@@ -103,6 +105,27 @@ gem evidence status --sample <sha256> --json
 gem evidence export pe-native-1
 ```
 
+### Cross-sample comparison and queries
+
+```bash
+# Compare files without executing them
+gem compare files fixtures/binaries/pe_x86_64.exe fixtures/binaries/pe_x86_32.exe --json
+
+# Compare registered samples after recording evidence
+gem compare samples <sha256-a> <sha256-b> --json --output comparison.json
+gem compare samples --all --type import --normalized-only
+
+# Search stored observations and feature evidence
+gem query observations --sample <sha256> --type import --value Sleep --match contains --json
+gem query feature --type import --value 'KERNEL32.dll!Sleep' --match both --json
+gem query shared <sha256> --json
+```
+
+Comparison and query fields, normalization rules, ordering, limits, and
+non-conclusions are documented in
+[`docs/comparison-schema-v1.md`](docs/comparison-schema-v1.md). Similarity is
+an investigative lead, not an attribution result.
+
 Registry commands accept `--data-dir <path>` (global to `gem sample`). The data
 root is resolved in this order:
 
@@ -156,6 +179,9 @@ JSON contracts:
 - Inspection: [`docs/inspection-schema-v1.md`](docs/inspection-schema-v1.md)
 - Registry and storage: [`docs/registry-schema-v1.md`](docs/registry-schema-v1.md)
 - Evidence and provenance: [`docs/evidence-schema-v1.md`](docs/evidence-schema-v1.md)
+- Comparison and query reports: [`docs/comparison-schema-v1.md`](docs/comparison-schema-v1.md)
+- Milestone 3 verification: [`docs/phase3-report.md`](docs/phase3-report.md)
+- Milestone 4 verification: [`docs/phase4-report.md`](docs/phase4-report.md)
 
 ## Repository layout
 
@@ -218,8 +244,9 @@ never runs these binaries. See [`fixtures/README.md`](fixtures/README.md).
   imports.
 - Strings are printable ASCII only (no Latin-1 or arbitrary UTF-8 detection) and
   are not decoded from compressed or packed data.
-- The registry stores samples and Milestone 3 evidence/provenance records;
-  cross-sample feature normalization and comparison belong to Milestone 4.
+- The registry stores samples and evidence/provenance records. Cross-sample
+  feature normalization and comparison are described in
+  [`docs/comparison-schema-v1.md`](docs/comparison-schema-v1.md).
 - Sample deletion, garbage collection, and multi-process stress testing are not
   implemented. SQLite enforces uniqueness and uses a busy timeout, but
   concurrent imports have not been load-tested.

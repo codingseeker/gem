@@ -31,6 +31,9 @@ pub enum GemError {
 
     #[error("invalid evidence bundle: {0}")]
     InvalidEvidence(String),
+
+    #[error("invalid comparison request: {0}")]
+    InvalidComparison(String),
 }
 
 impl GemError {

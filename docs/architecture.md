@@ -1,7 +1,7 @@
 # GEM Architecture and Conventions
 
-Status: updated for Milestone 3 (2026-12-02). This document records the decisions
-used to implement Milestones 0–3 and the boundaries later milestones should
+Status: updated for Milestone 4 (2026-12-02). This document records the decisions
+used to implement Milestones 0–4 and the boundaries later milestones should
 respect.
 
 ## 1. Scope and principles
@@ -43,6 +43,8 @@ depend on core/store domain types, not on the CLI.
 | `strings` | Bounded ASCII/UTF-16LE extraction |
 | `inspect` | Bounded reads and orchestration into `InspectionReport` |
 | `evidence` | Versioned evidence domain model, validation, and report conversion |
+| `normalize` | Deterministic derived feature keys while retaining raw observations |
+| `compare` | Pair and collection reports, evidence links, missing evidence, and limits |
 
 ### Module boundaries (`gem-store`)
 
@@ -53,6 +55,7 @@ depend on core/store domain types, not on the CLI.
 | `paths` | Digest-based layout, path traversal checks, directory safety |
 | `registry` | SQLite schema/migrations, sample import, lookup, listing, verification |
 | `evidence` | SQLite v2 evidence schema, transactional ingestion, and deterministic retrieval |
+| `compare` | Registry-backed comparisons and evidence query operations |
 
 ### Module boundaries (`gem-cli`)
 
@@ -62,6 +65,8 @@ depend on core/store domain types, not on the CLI.
 | `output` | Human-readable inspection formatting |
 | `sample` | Registry command handlers and human/JSON output |
 | `evidence` | Evidence ingestion, inspection recording, query, and export handlers |
+| `compare` | File and registry comparison commands and report rendering |
+| `query` | Observation, feature, and shared-sample query commands |
 | `main` | Dispatch, writer setup, exit codes, broken-pipe handling |
 
 ## 3. Data flow
@@ -272,6 +277,30 @@ provenance and is never used to build a path.
   traceability. Every relationship must cite at least one supporting observation,
   and every analysis preserves original artifact hashes and source metadata.
 
+### ADR-015: Deterministic comparison in `gem-core`
+
+- **Status:** accepted (Milestone 4).
+- **Decision:** keep feature normalization and comparison report construction in
+  `gem-core`, with registry access in `gem-store` and presentation in `gem-cli`.
+  Version comparison reports independently at schema version 1.
+- **Rationale:** comparisons must remain testable without SQLite and must link
+  every match to evidence without adding storage or CLI dependencies to the core.
+- **Consequence:** canonical values are derived alongside raw values; exact and
+  normalized matches remain distinct, capped evidence links report truncation,
+  missing data remains explicit, and no composite attribution score is used.
+
+### ADR-016: Comparison query boundaries
+
+- **Status:** accepted (Milestone 4).
+- **Decision:** expose registry comparison and observation/feature queries
+  through `gem-store`, while file comparisons inspect bytes through the existing
+  core inspection API. JSON report output is a CLI responsibility.
+- **Rationale:** researchers need reproducible local comparisons without a
+  network service or duplicate parsing and normalization implementations.
+- **Consequence:** registry comparisons depend on recorded evidence, so reports
+  identify missing analyses and observations rather than treating unavailable
+  evidence as absent.
+
 ## 5. Determinism rules
 
 - Arrays preserve parser or on-disk order (sections, segments, imports, exports,
@@ -331,7 +360,7 @@ the report itself was produced; broken pipes after successful output exit 0.
 
 ## 8. Deferred decisions
 
-- Feature normalization and cross-sample comparison engine (Milestone 4).
+- External analysis tool adapters (Milestone 5).
 - Sample deletion, garbage collection, and registry compaction (not scheduled).
 - Multi-process/locking stress testing beyond SQLite's own locking (Milestone
   10 security review).
@@ -340,4 +369,4 @@ the report itself was produced; broken pipes after successful output exit 0.
 - Native research module boundaries and any justified `unsafe` isolation
   (Milestone 7).
 
-These are deliberately not implemented yet.
+These decisions are deliberately deferred until their milestones require them.
