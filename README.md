@@ -1,0 +1,210 @@
+# GEM — Goop Exploring Machine
+
+GEM is an offline-first research engine for inspecting PE and ELF binaries and
+connecting evidence across samples. It complements specialist tools instead of
+replacing them, and it never executes a sample.
+
+**Status:** Milestones 0–2 are implemented. GEM can identify, hash, inspect, and
+extract strings from harmless PE32, PE32+, and ELF fixtures; register samples in
+a local SQLite-backed, content-addressed store; list and show them; and verify
+stored bytes against recorded digests. Evidence storage, comparison, and tool
+imports are later milestones.
+
+See [`context.md`](context.md) for product principles and [`todo.md`](todo.md)
+for the full milestone plan.
+
+## Safety
+
+- Files are parsed as bytes only. Nothing is loaded, executed, or emulated.
+- The network is not used at runtime.
+- Input size, report entry counts, and extracted string lengths are bounded.
+- Samples are stored by SHA-256; source file names never become path components.
+- Imports reject symlinks, verify the opened file's identity, write atomically
+  with no-clobber semantics, and verify duplicates instead of overwriting them.
+- Malformed binaries do not abort inspection: GEM reports what it could hash and
+  parses format metadata only when the parser succeeds, with diagnostics.
+
+## Build
+
+Requirements:
+
+- Rust 1.85 or newer with Cargo (edition 2024).
+- A C compiler for the bundled SQLite build (GCC or Clang).
+
+```bash
+cargo build --release
+./target/release/gem --help
+```
+
+SQLite is compiled from the `libsqlite3-sys` bundle (SQLite 3.45.3); no system
+SQLite development package is required.
+
+## Usage
+
+### Inspection
+
+```bash
+# Full structured inspection (human-readable)
+gem inspect fixtures/binaries/pe_x86_64.exe
+
+# Deterministic JSON for downstream processing
+gem inspect fixtures/binaries/elf_x86_64_shared.so --json
+
+# Identify format/architecture and compute SHA-256
+gem identify fixtures/binaries/elf_x86_64_stripped
+
+# Extract ASCII and UTF-16LE strings with file offsets
+gem strings fixtures/binaries/elf_x86_64_executable --min-string-length 8
+
+# Hash a large file without loading it all into memory
+gem hash /path/to/sample
+```
+
+### Sample registry
+
+```bash
+# Register a file; prints the digest and content-addressed storage path
+gem sample import fixtures/binaries/pe_x86_64.exe
+
+# Importing identical content again verifies the stored copy and reports it
+gem sample import fixtures/binaries/pe_x86_64.exe
+
+# Deterministic listing ordered by SHA-256
+gem sample list
+
+# Metadata for one sample
+gem sample show 124502fce993694e2cd4b90bd19993ff3fbdba8a59f1f7677fd96c6f7facdb0c
+
+# Verify every registered sample (omit the digest) or one sample
+gem sample verify
+gem sample verify <sha256> --json
+```
+
+Registry commands accept `--data-dir <path>` (global to `gem sample`). The data
+root is resolved in this order:
+
+1. `--data-dir`
+2. `GEM_DATA_DIR`
+3. `$XDG_DATA_HOME/gem`
+4. `$HOME/.local/share/gem`
+5. `./data`
+
+The default therefore lives outside the Git working tree. Each registry contains
+`registry.sqlite3` and a `samples/` subtree:
+
+```text
+<data-root>/
+├── registry.sqlite3
+└── samples/
+    └── 12/
+        └── 124502fce993694e2cd4b90bd19993ff3fbdba8a59f1f7677fd96c6f7facdb0c
+```
+
+Inspection options:
+
+| Option | Applies to | Meaning |
+|---|---|---|
+| `--json` | all commands | Emit deterministic JSON |
+| `--no-strings` | `inspect` | Skip string extraction |
+| `--min-string-length N` | `inspect`, `strings` | Minimum characters per string (default 4) |
+| `--max-string-length N` | `inspect`, `strings` | Maximum characters retained per run (default 4096) |
+| `--max-strings N` | `inspect`, `strings` | Total extraction cap (default 100000) |
+| `--string-encoding ascii\|utf16le\|all` | `inspect`, `strings` | Encodings to scan |
+| `--max-file-size BYTES` | `inspect`, `identify`, `strings`, `sample import` | Refuse larger inputs (default 512 MiB) |
+
+Exit codes: `0` for a completed inspection or a clean verification, `1` for
+operational errors and failed verification, and clap's usage code for invalid
+command lines. A malformed binary reported with diagnostics is still exit `0`.
+
+## What is extracted
+
+- SHA-256, file size, format, architecture, bitness, and endianness.
+- PE: COFF/optional header metadata, entry point with RVA/VA/file offset,
+  sections with characteristics, imports with IAT RVAs and file offsets,
+  exports with forwarders, and COFF symbols.
+- ELF: header metadata, sections, segments, interpreter, soname, DT_NEEDED
+  libraries, dynamic imports/exports, and static symbols. Every entry keeps its
+  virtual address and file offset where applicable.
+- ASCII (`0x20`–`0x7e`) and UTF-16LE strings with byte offsets, configured
+  minimum length, maximum length, and truncation markers.
+
+JSON contracts:
+
+- Inspection: [`docs/inspection-schema-v1.md`](docs/inspection-schema-v1.md)
+- Registry and storage: [`docs/registry-schema-v1.md`](docs/registry-schema-v1.md)
+
+## Repository layout
+
+```text
+crates/gem-core/       Parsing, normalization, hashing, string extraction
+  src/model.rs         Versioned serializable report model
+  src/inspect.rs       Orchestration and bounded file reading
+  src/identify.rs      Magic-based format identification
+  src/pe.rs            PE normalization with goblin
+  src/elf.rs           ELF normalization with goblin
+  src/strings.rs       Bounded string extraction
+  src/hash.rs          Streaming and in-memory SHA-256
+  src/error.rs         Structured operational errors
+crates/gem-store/      SQLite registry and content-addressed storage
+  src/model.rs         Sample records, import outcomes, verification results
+  src/paths.rs         Digest layout and path-safety checks
+  src/registry.rs      Schema, migrations, import, lookup, verification
+  src/error.rs         Structured storage errors
+crates/gem-cli/        `gem` binary
+docs/                  Environment, architecture, schema, and phase reports
+fixtures/              Harmless PE/ELF fixtures and their generators
+```
+
+## Testing
+
+```bash
+cargo fmt --all --check
+cargo clippy --all-targets --all-features
+cargo test
+```
+
+The suite covers PE32 and PE32+ headers/imports/exports/symbols, ELF
+executables, shared objects, relocatable objects, stripped binaries, malformed
+inputs, deterministic JSON, string offsets and limits, CLI error paths,
+broken-pipe behavior, registry import/duplicate/verification flows, tampering and
+missing-file detection, symlink and traversal rejection, schema versioning, and
+data-root resolution.
+
+## Fixtures
+
+All fixtures are harmless and generated locally:
+
+```bash
+./fixtures/build.sh
+```
+
+ELF fixtures are compiled from `fixtures/src/elf_fixture.c` with the host GCC.
+PE fixtures are assembled byte by byte by
+`fixtures/generate_pe_fixture.py`, so no Windows cross-compiler is required. GEM
+never runs these binaries. See [`fixtures/README.md`](fixtures/README.md).
+
+## Current limitations
+
+- PE delay-load imports, bound imports, resources, certificates, and Rich
+  headers are not normalized yet.
+- PE import hints are not exposed separately from ordinals by the parser output.
+- ELF import provenance is symbol-level; relocations are not yet associated with
+  imports.
+- Strings are printable ASCII only (no Latin-1 or arbitrary UTF-8 detection) and
+  are not decoded from compressed or packed data.
+- The registry records metadata and bytes only; observations, analyses, and
+  relationships arrive with Milestone 3.
+- Sample deletion, garbage collection, and multi-process stress testing are not
+  implemented. SQLite enforces uniqueness and uses a busy timeout, but
+  concurrent imports have not been load-tested.
+- `sample verify` detects corruption and missing files but never repairs them
+  automatically; re-importing matching content is the only adoption path.
+- One parser (goblin) is used per format; cross-parser disagreement analysis is
+  future research.
+- No tool integrations yet (YARA, capa, Ghidra).
+
+Milestone 0–2 findings and baselines are in
+[`docs/phase0-environment.md`](docs/phase0-environment.md),
+[`docs/architecture.md`](docs/architecture.md),
+[`docs/phase1-report.md`](docs/phase1-report.md), and
+[`docs/phase2-report.md`](docs/phase2-report.md).

@@ -1,0 +1,17 @@
+[package]
+name = "gem-store"
+description = "Sample registry and content-addressed storage for GEM"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+gem-core = { path = "../gem-core" }
+rusqlite.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

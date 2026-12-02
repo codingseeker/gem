@@ -1,0 +1,314 @@
+# GEM Architecture and Conventions
+
+Status: baseline adopted 2026-12-02. This document records the decisions used to
+implement Milestones 0–2 and the boundaries later milestones should respect.
+
+## 1. Scope and principles
+
+The architecture follows `context.md`:
+
+- Evidence before conclusions: preserve offsets, raw values, and provenance.
+- Offline and deterministic: no runtime network dependency; stable ordering.
+- Reuse established components: `goblin` for PE/ELF, SQLite for persistence.
+- Research before infrastructure: no plugin system or service layer until a
+  milestone needs one.
+- No sample execution, loading, or automatic download.
+
+## 2. Workspace and dependency direction
+
+```text
+Cargo workspace
+├── crates/gem-core        library: parsing, normalization, hashing, strings
+├── crates/gem-store       library: SQLite registry and sample storage
+└── crates/gem-cli         binary `gem`: argument parsing and presentation
+```
+
+Dependency direction is `gem-cli → gem-store → gem-core` and
+`gem-cli → gem-core`. `gem-core` has no persistence or terminal knowledge.
+`gem-store` depends on core domain types (`InspectionOptions`, hashing,
+inspection) but not on the CLI. Future comparison and evidence crates should
+depend on core/store domain types, not on the CLI.
+
+### Module boundaries (`gem-core`)
+
+| Module | Responsibility |
+|---|---|
+| `model` | Versioned report types, options, limits, format/architecture enums |
+| `error` | Structured operational errors (`GemError`) |
+| `hash` | In-memory and streaming SHA-256 |
+| `identify` | Conservative magic-based format identification |
+| `pe` | PE parsing and normalization through `goblin` |
+| `elf` | ELF parsing and normalization through `goblin` |
+| `strings` | Bounded ASCII/UTF-16LE extraction |
+| `inspect` | Bounded reads and orchestration into `InspectionReport` |
+
+### Module boundaries (`gem-store`)
+
+| Module | Responsibility |
+|---|---|
+| `model` | Sample records, import outcomes, verification results |
+| `error` | Structured storage errors (`StoreError`) |
+| `paths` | Digest-based layout, path traversal checks, directory safety |
+| `registry` | SQLite schema/migrations, import, lookup, listing, verification |
+
+### Module boundaries (`gem-cli`)
+
+| Module | Responsibility |
+|---|---|
+| `cli` | Clap definitions and option shapes |
+| `output` | Human-readable inspection formatting |
+| `sample` | Registry command handlers and human/JSON output |
+| `main` | Dispatch, writer setup, exit codes, broken-pipe handling |
+
+## 3. Data flow
+
+### Inspection
+
+```text
+path
+  │  fs::metadata (regular file, size limit)
+  ▼
+bounded read ──► SHA-256 ─────────────────────────────┐
+  │                                                   │
+  ├─► identify (ELF magic / MZ + PE signature)         │
+  │        │                                          │
+  │        ├─ PE  ─► goblin PE  ─► normalized PeInfo   │
+  │        ├─ ELF ─► goblin ELF ─► normalized ElfInfo  │
+  │        └─ unknown ───────────► diagnostic         │
+  │                                                   │
+  └─► string scan ─► sorted ExtractedString entries ───┤
+                                                      ▼
+                                         InspectionReport (JSON v1)
+```
+
+Parse failures become `Diagnostic { level: error }`. They do not discard the
+hash, size, format identification, or strings. Unrecognized files produce an
+informational diagnostic and still receive a hash and strings.
+
+### Registration
+
+```text
+source path
+  │  symlink_metadata (regular, not a symlink, size limit)
+  │  open + (dev, inode) re-check
+  ▼
+bounded read ──► inspect_bytes(no strings) ──► digest, size, format, arch
+  │
+  ├─ digest already in SQLite ──► verify stored bytes ──► duplicate
+  │
+  └─ write temp (create_new, fsync)
+       └─ hard_link to samples/ab/<digest> (no clobber)
+            └─ INSERT in transaction
+                 ├─ success ──► imported
+                 ├─ UNIQUE race ──► verify winner ──► duplicate
+                 └─ other error ──► remove newly created file ──► error
+```
+
+Content lives at `<data-root>/samples/<first-two-hex>/<sha256>`. Metadata lives
+in `<data-root>/registry.sqlite3`. The source file name is recorded only as
+provenance and is never used to build a path.
+
+## 4. Decisions
+
+### ADR-001: Rust workspace with core/CLI split
+
+- **Status:** accepted.
+- **Context:** Milestone 1.1 requires module boundaries and a CLI entry point;
+  later milestones add storage, comparison, and adapters.
+- **Decision:** start with `gem-core` and `gem-cli`; add `gem-store` when
+  Milestone 2 introduces persistence.
+- **Consequence:** storage and comparison reuse the core without pulling in
+  clap. Splitting further before use cases exist is avoided.
+
+### ADR-002: `goblin` for PE and ELF parsing
+
+- **Status:** accepted.
+- **Decision:** use `goblin` 0.10.7 (MIT) for both formats.
+- **Rationale:** mature maintained parser, exposes headers, sections, segments,
+  PE imports/exports, and ELF symbol tables with one dependency. Avoids a
+  general-purpose parser implementation.
+- **Consequence:** parser behavior and errors are external. Future cross-parser
+  research may intentionally add another parser, but not to duplicate baseline
+  functionality silently.
+
+### ADR-003: Versioned JSON report model
+
+- **Status:** accepted.
+- **Decision:** `InspectionReport` with `schema_version: 1`, stable field order,
+  serde serialization, and a documented contract in
+  [`inspection-schema-v1.md`](inspection-schema-v1.md).
+- **Consequence:** breaking changes bump the schema version and update tests and
+  documentation together. Additive optional fields may be introduced within a
+  version only when consumers tolerate them; provenance fields should not churn.
+
+### ADR-004: Operational errors vs. inspection diagnostics
+
+- **Status:** accepted.
+- **Decision:** missing files, directories, oversized inputs, I/O failures, and
+  invalid options return `GemError` (exit 1). Malformed or unsupported binary
+  content returns a successful report with diagnostics.
+- **Rationale:** a researcher still benefits from hash, size, and strings when a
+  parser rejects a sample; the failure must remain visible, not fatal or hidden.
+- **Consequence:** exit 0 does not imply a clean parse. Consumers must inspect
+  `diagnostics` and the presence of `pe`/`elf`.
+
+### ADR-005: Explicit bounds and truncation
+
+- **Status:** accepted.
+- **Decision:** default maximum input 512 MiB; at most 100000 sections,
+  segments, imports, exports, or symbols per category; at most 100000 strings;
+  at most 4096 characters per string. Every truncation sets a flag or emits a
+  diagnostic.
+- **Rationale:** untrusted binaries control counts and lengths. Bounds prevent
+  accidental memory exhaustion and make output predictable.
+- **Consequence:** limits are documented and configurable where meaningful.
+  Truncation is evidence, never silent.
+
+### ADR-006: Harmless, reproducible fixtures
+
+- **Status:** accepted.
+- **Decision:** ELF fixtures are compiled from a tiny C source; PE32/PE32+ are
+  generated byte by byte by a Python script. Generated binaries are kept small
+  and checked in so tests do not require a compiler.
+- **Consequence:** fixtures are obviously benign, contain no third-party
+  binaries, and can be regenerated with `./fixtures/build.sh`. Changes to
+  fixtures require a deliberate reason.
+
+### ADR-007: Preserve raw values beside decoded values
+
+- **Status:** accepted.
+- **Decision:** report raw numeric fields (machine, characteristics, flags,
+  section types, subsystem, OS ABI) alongside decoded lists/names, plus file
+  offsets and virtual addresses.
+- **Rationale:** normalized labels are interpretations; raw values let an
+  analyst validate them and compare with other tools.
+
+### ADR-008: No `unsafe`, no execution, no network
+
+- **Status:** accepted.
+- **Decision:** `#![forbid(unsafe_code)]` in core and store, no sample execution
+  paths, no network clients.
+- **Consequence:** any future native module (Milestone 7) must isolate and
+  justify unsafe code in its own crate/module with tests, rather than weakening
+  the core.
+
+### ADR-009: SQLite through bundled `rusqlite`
+
+- **Status:** accepted (Milestone 2).
+- **Context:** the system has the SQLite runtime library but no development
+  headers or linker-name symlink, so linking against the system copy is not
+  reproducible.
+- **Decision:** `rusqlite` 0.32.1 with the `bundled` feature, which compiles
+  `libsqlite3-sys` 0.30.1 and SQLite 3.45.3 from source using the available C
+  compiler. SQLite is MIT-licensed; `rusqlite` is MIT.
+- **Consequence:** builds require a C compiler but not system SQLite packages.
+  The bundled version is pinned by `Cargo.lock`, so on-disk behavior does not
+  drift with the host.
+
+### ADR-010: Content-addressed storage with SQLite metadata
+
+- **Status:** accepted (Milestone 2).
+- **Decision:** identify samples by SHA-256; store bytes at
+  `samples/<first-two-hex>/<sha256>` under a data root; store metadata in a
+  `samples` table keyed by the same digest. The digest-derived path is also
+  stored in the row so verification never depends on re-deriving it.
+- **Rationale:** identical content is deduplicated naturally; the database stays
+  small; metadata and binary content can be backed up, moved, or verified
+  independently; no user-controlled name reaches the filesystem.
+- **Consequence:** re-importing known content verifies the stored copy instead of
+  overwriting it. A corrupt or missing file is an integrity error, not a silent
+  replacement.
+
+### ADR-011: Import safety and atomicity
+
+- **Status:** accepted (Milestone 2).
+- **Decision:** reject source symlinks, re-check `(device, inode)` after opening,
+  bound the read, write a unique temporary file, `fsync`, then `hard_link` into
+  place (which cannot overwrite), and insert the metadata row in a transaction.
+  Data directories are rejected if they are symlinks or non-directories.
+- **Rationale:** the sample must be the exact bytes that were hashed, and a
+  failed or racing import must not destroy existing evidence.
+- **Consequence:** a crash can leave an orphaned content file, but never a
+  truncated file at a digest path. The next import verifies and adopts a matching
+  orphan. Non-matching content at a digest path is reported as an integrity
+  failure.
+
+### ADR-012: Registry schema versioning and JSON contract
+
+- **Status:** accepted (Milestone 2).
+- **Decision:** SQLite uses `PRAGMA user_version` with an explicit migration
+  step; a database newer than the binary is refused. JSON output uses
+  `schema_version: 1` and is documented in
+  [`registry-schema-v1.md`](registry-schema-v1.md).
+- **Consequence:** schema changes bump the relevant version and update the
+  document and tests in the same change.
+
+## 5. Determinism rules
+
+- Arrays preserve parser or on-disk order (sections, segments, imports, exports,
+  symbols).
+- Strings are sorted by `(offset, encoding)` with ASCII before UTF-16LE at the
+  same offset.
+- Sample listings are ordered by SHA-256.
+- No hash-map iteration is serialized.
+- Fields are emitted in struct declaration order by serde; pretty JSON is used.
+- Inspection generates no timestamps; PE timestamps come from the file.
+- Registration records the observed import time (`imported_at_unix`). This is
+  provenance, not a reproducible property of the sample; every other registry
+  field is deterministic for the same content and data root.
+- Tests compare repeated inspection and listing output byte for byte.
+
+## 6. Error and limit policy
+
+Inspection:
+
+- `GemError::Read` includes the path and source I/O error.
+- `GemError::NotAFile` rejects directories and other non-regular files.
+- `GemError::FileTooLarge` is checked from metadata and again after a capped
+  read, guarding against files that grow concurrently.
+- `GemError::InvalidOptions` covers impossible string limits.
+
+Storage:
+
+- `StoreError::SymlinkSource`, `SymlinkDirectory`, `NotADirectory`,
+  `SourceChanged`, and `FileTooLarge` reject unsafe or unstable inputs.
+- `StoreError::InvalidSha256` and `InvalidStoragePath` reject malformed digests
+  and traversal attempts.
+- `StoreError::Integrity` means recorded metadata and stored bytes disagree; the
+  tool does not overwrite either side automatically.
+- `StoreError::SchemaVersion` refuses databases created by a newer build.
+- `StoreError::NotFound` is used for unknown digests during `show`/`verify`.
+
+Exit codes: clap usage errors exit 2; operational errors print `error: ...` and
+exit 1; `sample verify` exits 1 when any sample fails verification even though
+the report itself was produced; broken pipes after successful output exit 0.
+
+## 7. Testing conventions
+
+- Unit tests for pure logic (hash vectors, identification edges, string offsets,
+  option validation, storage path checks).
+- Integration tests in `crates/gem-core/tests/inspection.rs` against harmless
+  fixtures, including malformed/truncated inputs.
+- Registry tests in `crates/gem-store/tests/registry.rs` cover import, duplicate
+  detection, tampering, missing files, symlink rejection, size limits, schema
+  versioning, and path safety.
+- CLI tests in `crates/gem-cli/tests/` use the compiled binary and parse JSON,
+  covering errors, limits, determinism, registry flows, and environment-based
+  data-root selection.
+- New parser paths require positive fixture coverage and malformed-input
+  coverage. New storage behavior requires failure-path coverage.
+- Before advancing a milestone: `cargo fmt --all --check`, clippy with
+  `--all-targets --all-features`, and `cargo test`.
+
+## 8. Deferred decisions
+
+- Evidence, observation, and relationship schemas (Milestone 3).
+- Sample deletion, garbage collection, and registry compaction (not scheduled).
+- Multi-process/locking stress testing beyond SQLite's own locking (Milestone
+  10 security review).
+- Adapter interface and tool-version provenance (Milestone 5).
+- Function-level identity and comparison (Milestone 6).
+- Native research module boundaries and any justified `unsafe` isolation
+  (Milestone 7).
+
+These are deliberately not implemented yet.

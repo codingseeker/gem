@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = ["crates/gem-core", "crates/gem-store", "crates/gem-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+authors = ["GEM contributors"]
+
+[workspace.dependencies]
+clap = { version = "4.5.51", features = ["derive"] }
+goblin = "0.10.7"
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.10.9"
+thiserror = "2.0.21"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "deny"
+todo = "warn"
+unwrap_used = "warn"

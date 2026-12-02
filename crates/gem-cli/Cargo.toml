@@ -1,0 +1,21 @@
+[package]
+name = "gem-cli"
+description = "Command-line interface for GEM"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "gem"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+gem-core = { path = "../gem-core" }
+gem-store = { path = "../gem-store" }
+serde_json.workspace = true
+
+[lints]
+workspace = true
