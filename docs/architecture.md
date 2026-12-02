@@ -1,7 +1,7 @@
 # GEM Architecture and Conventions
 
-Status: updated for Milestone 4 (2026-12-02). This document records the decisions
-used to implement Milestones 0–4 and the boundaries later milestones should
+Status: updated for Milestone 6 (2026-12-02). This document records the decisions
+used to implement Milestones 0–6 and the boundaries later milestones should
 respect.
 
 ## 1. Scope and principles
@@ -45,6 +45,8 @@ depend on core/store domain types, not on the CLI.
 | `evidence` | Versioned evidence domain model, validation, and report conversion |
 | `normalize` | Deterministic derived feature keys while retaining raw observations |
 | `compare` | Pair and collection reports, evidence links, missing evidence, and limits |
+| `adapters` | Version-gated tool JSON conversion into validated evidence bundles |
+| `function_compare` | Function-level cross-sample matches with bounded supporting evidence |
 
 ### Module boundaries (`gem-store`)
 
@@ -55,7 +57,7 @@ depend on core/store domain types, not on the CLI.
 | `paths` | Digest-based layout, path traversal checks, directory safety |
 | `registry` | SQLite schema/migrations, sample import, lookup, listing, verification |
 | `evidence` | SQLite v2 evidence schema, transactional ingestion, and deterministic retrieval |
-| `compare` | Registry-backed comparisons and evidence query operations |
+| `compare` | Registry-backed feature/function comparisons and evidence queries |
 
 ### Module boundaries (`gem-cli`)
 
@@ -65,11 +67,47 @@ depend on core/store domain types, not on the CLI.
 | `output` | Human-readable inspection formatting |
 | `sample` | Registry command handlers and human/JSON output |
 | `evidence` | Evidence ingestion, inspection recording, query, and export handlers |
-| `compare` | File and registry comparison commands and report rendering |
+| `compare` | File, evidence, and function comparison commands and report rendering |
 | `query` | Observation, feature, and shared-sample query commands |
+| `analysis` | Bounded YARA, capa, and Ghidra result import dispatch |
 | `main` | Dispatch, writer setup, exit codes, broken-pipe handling |
 
 ## 3. Data flow
+
+### Tool evidence and function comparisons
+
+```text
+YARA Python result envelope ─┐
+capa static JSON ────────────┼─► version-gated gem-core adapters ─► evidence bundle
+Ghidra Evidence v1 export ───┘                                      │
+                                                                     ▼
+                                                       transactional registry
+                                                                     │
+gem compare functions <digests> ─► function evidence inputs ─► deterministic report
+```
+
+Function comparison uses only stored evidence. Names, exact metadata tuples,
+normalized imported-call target sets, and exact Ghidra basic-block graph
+fingerprints are reported independently with source analysis and observation
+links. It does not generate a combined score or attribution conclusion. See
+[`function-comparison-v1.md`](function-comparison-v1.md).
+
+## 4. Decisions added for Milestones 5–6
+
+### ADR-017: Version-gated adapters retain tool provenance
+
+Adapters import structured reports, require an explicit tool version, and
+preserve original report bytes through registry ingestion. YARA input uses a
+documented GEM envelope based on match objects; capa accepts static JSON; Ghidra
+exports a validated Evidence v1 bundle. Tool schemas are not guessed from
+unstructured terminal output.
+
+### ADR-018: Function comparison is evidence-only
+
+Function identity is scoped by sample and entry address, with analysis and
+observation IDs retained as provenance. Function matching is separate from
+general feature comparison and requires at least two distinct samples. Exact
+graph fingerprints are reported only when exported graph data is present.
 
 ### Inspection
 
@@ -301,6 +339,20 @@ provenance and is never used to build a path.
   identify missing analyses and observations rather than treating unavailable
   evidence as absent.
 
+### ADR-017: Version-gated static-analysis adapters
+
+- **Status:** accepted (Milestone 5).
+- **Decision:** convert bounded YARA structured match JSON and capa static JSON
+  reports in `gem-core::adapters`; import Ghidra Evidence v1 bundles produced by
+  a Python/Jython Ghidra script. Persist results through the existing evidence
+  ingestion API.
+- **Rationale:** adapters should preserve rule metadata, tool versions, source
+  locations, and the original report hash without adding tool dependencies to
+  the Rust build or invoking tools from GEM.
+- **Consequence:** YARA input is a documented `yara-python`-shaped envelope,
+  capa input is version-gated native static JSON, Ghidra output is an Evidence
+  v1 bundle, and unsupported shapes or versions fail visibly.
+
 ## 5. Determinism rules
 
 - Arrays preserve parser or on-disk order (sections, segments, imports, exports,
@@ -364,7 +416,6 @@ the report itself was produced; broken pipes after successful output exit 0.
 - Sample deletion, garbage collection, and registry compaction (not scheduled).
 - Multi-process/locking stress testing beyond SQLite's own locking (Milestone
   10 security review).
-- Adapter interface and tool-version provenance for YARA/capa/Ghidra (Milestone 5).
 - Function-level identity and comparison (Milestone 6).
 - Native research module boundaries and any justified `unsafe` isolation
   (Milestone 7).

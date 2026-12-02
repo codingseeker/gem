@@ -464,6 +464,10 @@ pub(crate) fn read_source(source: &Path, max_file_size: u64) -> Result<Vec<u8>, 
     Ok(bytes)
 }
 
+pub fn read_analysis_result(source: &Path, max_file_size: u64) -> Result<Vec<u8>, StoreError> {
+    read_source(source, max_file_size)
+}
+
 #[cfg(unix)]
 fn same_file(left: &fs::Metadata, right: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;

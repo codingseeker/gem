@@ -6,10 +6,12 @@
 
 #![forbid(unsafe_code)]
 
+pub mod adapters;
 pub mod compare;
 pub mod elf;
 pub mod error;
 pub mod evidence;
+pub mod function_compare;
 pub mod hash;
 pub mod identify;
 pub mod inspect;
@@ -18,6 +20,7 @@ pub mod normalize;
 pub mod pe;
 pub mod strings;
 
+pub use adapters::{ADAPTER_SCHEMA_VERSION, AdapterKind, AdapterOptions, adapt_tool_report};
 pub use compare::{
     COMPARISON_SCHEMA_VERSION, ComparableObservation, ComparedSampleSummary,
     ComparisonMethodDescription, ComparisonOptions, ComparisonReport, ComparisonScope,
@@ -34,6 +37,10 @@ pub use evidence::{
     ObservationType, RelationshipEntity, RelationshipType, SampleEntity, SampleMetadataHint,
     SourceKind, SourceLocation, SourceProvenance, VerificationStatus, evidence_from_inspection,
     is_valid_evidence_id, is_valid_sha256_hex, parse_evidence_json,
+};
+pub use function_compare::{
+    FUNCTION_COMPARISON_SCHEMA_VERSION, FunctionComparisonOptions, FunctionComparisonReport,
+    compare_functions,
 };
 pub use hash::{sha256_file, sha256_hex, sha256_reader};
 pub use identify::{Identification, identify};

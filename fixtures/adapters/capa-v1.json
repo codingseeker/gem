@@ -1,0 +1,54 @@
+{
+  "meta": {
+    "version": "10.0.0",
+    "timestamp": "2026-12-02T00:00:00Z",
+    "flavor": "static",
+    "sample": {
+      "sha256": "124502fce993694e2cd4b90bd19993ff3fbdba8a59f1f7677fd96c6f7facdb0c"
+    },
+    "analysis": {
+      "format": "pe",
+      "arch": "i386",
+      "extractor": "synthetic fixture",
+      "rules": ["fixture/test-capability"],
+      "layout": {
+        "functions": []
+      }
+    }
+  },
+  "rules": {
+    "fixture/test-capability": {
+      "meta": {
+        "name": "Synthetic fixture capability",
+        "namespace": "fixture/test",
+        "description": "Test-only capability metadata",
+        "references": ["https://example.invalid/fixture"]
+      },
+      "source": "rule synthetic_fixture { condition: true }",
+      "matches": [
+        [
+          {
+            "absolute": "0x401000"
+          },
+          {
+            "success": true,
+            "node": {
+              "type": "feature",
+              "feature": {
+                "type": "api",
+                "api": "CreateFileW"
+              }
+            },
+            "children": [],
+            "locations": [
+              {
+                "absolute": "0x401000"
+              }
+            ],
+            "captures": {}
+          }
+        ]
+      ]
+    }
+  }
+}

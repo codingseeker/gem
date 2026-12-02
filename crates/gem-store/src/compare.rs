@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gem_core::{
     AnalysisEntity, ComparableObservation, ComparisonOptions, ComparisonReport, FeatureKind,
-    FileFormat, GemError, MatchPrecision, SampleEntity, SampleEvidenceInput,
-    SupportingEvidenceLink, compare_samples as core_compare_samples, normalize_observation,
-    normalize_query_value,
+    FileFormat, FunctionComparisonOptions, FunctionComparisonReport, GemError, MatchPrecision,
+    SampleEntity, SampleEvidenceInput, SupportingEvidenceLink,
+    compare_functions as core_compare_functions, compare_samples as core_compare_samples,
+    normalize_observation, normalize_query_value,
 };
 
 use crate::error::StoreError;
@@ -16,6 +17,26 @@ use crate::model::{
 use crate::registry::Registry;
 
 impl Registry {
+    pub fn compare_function_samples(
+        &self,
+        sample_sha256s: &[&str],
+        options: &FunctionComparisonOptions,
+    ) -> Result<FunctionComparisonReport, StoreError> {
+        let mut inputs = Vec::with_capacity(sample_sha256s.len());
+        let mut cached: BTreeMap<String, SampleEvidenceInput> = BTreeMap::new();
+        for &sha in sample_sha256s {
+            if let Some(existing) = cached.get(sha) {
+                inputs.push(existing.clone());
+                continue;
+            }
+            let sample = self.require_sample(sha)?;
+            let input = self.build_sample_evidence_input(&sample)?;
+            cached.insert(sha.to_string(), input.clone());
+            inputs.push(input);
+        }
+        Ok(core_compare_functions(&inputs, options)?)
+    }
+
     pub fn compare_samples(
         &self,
         sample_sha256s: &[&str],

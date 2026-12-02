@@ -26,4 +26,4 @@ pub use paths::{
     SAMPLES_DIR, is_lower_hex_sha256, resolve_storage_path, storage_relative_path,
     storage_relative_string, validate_sha256,
 };
-pub use registry::{DATABASE_FILENAME, DB_SCHEMA_VERSION, Registry};
+pub use registry::{DATABASE_FILENAME, DB_SCHEMA_VERSION, Registry, read_analysis_result};

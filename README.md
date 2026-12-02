@@ -4,17 +4,22 @@ GEM is an offline-first research engine for inspecting PE and ELF binaries and
 connecting evidence across samples. It complements specialist tools instead of
 replacing them, and it never executes a sample.
 
-**Status:** Milestones 0–4 are implemented. GEM can identify, hash, inspect, and
+**Status:** Milestones 0–6 are implemented. GEM can identify, hash, inspect, and
 extract strings from harmless PE32, PE32+, and ELF fixtures; register samples in
 a local SQLite-backed, content-addressed store; verify stored bytes against
 recorded digests; and ingest, persist, query, and deterministically export
-versioned evidence and provenance bundles. It can compare binaries and stored
-evidence across samples, explain matches with their supporting observations,
-search observations and features, and report missing evidence and limitations.
-External tool adapters are a later milestone.
+versioned evidence and provenance bundles. It can import YARA, capa, and Ghidra
+static-analysis evidence, compare binaries and stored evidence across samples,
+and produce provenance-linked function comparison reports. Reports expose
+missing evidence and limitations and do not claim authorship from similarities.
 
 See [`context.md`](context.md) for product principles and [`todo.md`](todo.md)
-for the full milestone plan.
+for the full milestone plan. The complete documentation index is
+[`docs/README.md`](docs/README.md).
+
+The adapter and function-report contracts are documented in
+[`docs/analysis-adapters-v1.md`](docs/analysis-adapters-v1.md) and
+[`docs/function-comparison-v1.md`](docs/function-comparison-v1.md).
 
 ## Safety
 
@@ -126,6 +131,21 @@ non-conclusions are documented in
 [`docs/comparison-schema-v1.md`](docs/comparison-schema-v1.md). Similarity is
 an investigative lead, not an attribution result.
 
+### Static analysis imports
+
+```bash
+gem analysis import yara yara-results.json --sample <sha256> --analysis-id yara-2026-01
+gem analysis import capa capa-results.json --sample <sha256> --analysis-id capa-2026-01
+gem analysis import ghidra ghidra-evidence.json --sample <sha256> --analysis-id ghidra-2026-01
+```
+
+YARA imports use a documented `yara-python` structured JSON envelope; capa
+imports accept supported native static JSON result documents. The
+[`adapters/ghidra_export.py`](adapters/ghidra_export.py) Ghidra script exports
+function, symbol, reference, and optional decompiler evidence. GEM imports
+result files only and does not launch these tools. Format, version support, and
+limitations are specified in [`docs/analysis-adapters-v1.md`](docs/analysis-adapters-v1.md).
+
 Registry commands accept `--data-dir <path>` (global to `gem sample`). The data
 root is resolved in this order:
 
@@ -180,6 +200,7 @@ JSON contracts:
 - Registry and storage: [`docs/registry-schema-v1.md`](docs/registry-schema-v1.md)
 - Evidence and provenance: [`docs/evidence-schema-v1.md`](docs/evidence-schema-v1.md)
 - Comparison and query reports: [`docs/comparison-schema-v1.md`](docs/comparison-schema-v1.md)
+- Static analysis adapters: [`docs/analysis-adapters-v1.md`](docs/analysis-adapters-v1.md)
 - Milestone 3 verification: [`docs/phase3-report.md`](docs/phase3-report.md)
 - Milestone 4 verification: [`docs/phase4-report.md`](docs/phase4-report.md)
 

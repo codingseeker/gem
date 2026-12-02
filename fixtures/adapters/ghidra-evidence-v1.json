@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "analysis": {
+    "analysis_id": "ghidra-fixture-1",
+    "sample_sha256": "124502fce993694e2cd4b90bd19993ff3fbdba8a59f1f7677fd96c6f7facdb0c",
+    "source": {
+      "kind": "tool",
+      "name": "ghidra",
+      "version": "11.0.3",
+      "analyst": null,
+      "command_or_method": "GEM Ghidra export adapter v1",
+      "configuration": {
+        "adapter": "gem-ghidra-export-v1",
+        "include_decompiler": true
+      }
+    },
+    "created_at_unix": null,
+    "notes": null
+  },
+  "sample": null,
+  "artifacts": [],
+  "observations": [
+    {
+      "observation_id": "ghidra-function-000001",
+      "sample_sha256": "124502fce993694e2cd4b90bd19993ff3fbdba8a59f1f7677fd96c6f7facdb0c",
+      "observation_type": "function",
+      "custom_type": null,
+      "value": "entry",
+      "raw_value": "entry",
+      "normalized_value": null,
+      "attributes": {
+        "function_role": "definition",
+        "entry_address": "0x401000",
+        "size_bytes": 32,
+        "external": false,
+        "thunk": false,
+        "calling_convention": "default",
+        "signature": "void entry(void)",
+        "call_targets": ["kernel32!CreateFileW"],
+        "basic_block_count": 2,
+        "control_flow_edge_count": 1,
+        "control_flow_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "locations": [
+        {
+          "file_offset": null,
+          "virtual_address": 4198400,
+          "rva": null,
+          "size": 32,
+          "section": ".text",
+          "function": "entry",
+          "artifact_sha256": null,
+          "detail": "Ghidra function entry"
+        }
+      ],
+      "confidence": "medium",
+      "verification_status": "observed",
+      "limitations": [],
+      "provenance": {
+        "rule_id": null,
+        "rule_name": null,
+        "raw_source_ref": "ghidra:function:0x401000",
+        "note": null
+      }
+    }
+  ],
+  "relationships": []
+}

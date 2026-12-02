@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "tool": "yara",
+  "tool_version": "4.5.2",
+  "sample_sha256": "124502fce993694e2cd4b90bd19993ff3fbdba8a59f1f7677fd96c6f7facdb0c",
+  "matches": [
+    {
+      "rule": "GEM_Harmless_Fixture",
+      "namespace": "fixture",
+      "tags": ["test", "benign"],
+      "meta": {
+        "description": "Synthetic test-only marker",
+        "severity": 0
+      },
+      "strings": [
+        {
+          "identifier": "$fixture_marker",
+          "instances": [
+            {
+              "offset": 1024,
+              "length": 12,
+              "xor_key": 0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -37,6 +37,8 @@ pub(crate) enum Command {
     Sample(SampleArgs),
     /// Ingest, inspect, query, and export evidence and provenance.
     Evidence(EvidenceArgs),
+    /// Import static-analysis results from YARA, capa, or Ghidra.
+    Analysis(AnalysisArgs),
     Compare(CompareArgs),
     Query(QueryArgs),
 }
@@ -227,6 +229,63 @@ pub(crate) enum EvidenceCommand {
     Relationships(EvidenceRelationshipsArgs),
     Export(EvidenceExportArgs),
     Status(EvidenceStatusArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct AnalysisArgs {
+    #[arg(long, global = true)]
+    pub(crate) data_dir: Option<PathBuf>,
+
+    #[command(subcommand)]
+    pub(crate) action: AnalysisCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum AnalysisCommand {
+    Import(AnalysisImportArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct AnalysisImportArgs {
+    #[arg(value_enum)]
+    pub(crate) tool: AnalysisToolArg,
+
+    pub(crate) path: PathBuf,
+
+    #[arg(long)]
+    pub(crate) sample: String,
+
+    #[arg(long)]
+    pub(crate) analysis_id: String,
+
+    #[arg(long)]
+    pub(crate) analyst: Option<String>,
+
+    #[arg(long)]
+    pub(crate) tool_version: Option<String>,
+
+    #[arg(long, default_value_t = DEFAULT_MAX_EVIDENCE_FILE_SIZE)]
+    pub(crate) max_file_size: u64,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum AnalysisToolArg {
+    Yara,
+    Capa,
+    Ghidra,
+}
+
+impl From<AnalysisToolArg> for gem_core::AdapterKind {
+    fn from(value: AnalysisToolArg) -> Self {
+        match value {
+            AnalysisToolArg::Yara => Self::Yara,
+            AnalysisToolArg::Capa => Self::Capa,
+            AnalysisToolArg::Ghidra => Self::Ghidra,
+        }
+    }
 }
 
 #[derive(Debug, Args)]
@@ -440,6 +499,19 @@ pub(crate) struct CompareArgs {
 pub(crate) enum CompareCommand {
     Samples(CompareSamplesArgs),
     Files(CompareFilesArgs),
+    Functions(CompareFunctionsArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CompareFunctionsArgs {
+    #[arg(required = true)]
+    pub(crate) sha256s: Vec<String>,
+    #[arg(long)]
+    pub(crate) max_supporting: Option<usize>,
+    #[arg(long)]
+    pub(crate) output: Option<PathBuf>,
+    #[arg(long)]
+    pub(crate) json: bool,
 }
 
 #[derive(Debug, Args)]

@@ -32,6 +32,13 @@ pub enum GemError {
     #[error("invalid evidence bundle: {0}")]
     InvalidEvidence(String),
 
+    #[error("unsupported {tool} version {found}; supported versions: {supported}")]
+    UnsupportedToolVersion {
+        tool: String,
+        found: String,
+        supported: String,
+    },
+
     #[error("invalid comparison request: {0}")]
     InvalidComparison(String),
 }

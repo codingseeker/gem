@@ -5,15 +5,16 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use gem_core::{
-    ComparisonOptions, ComparisonReport, FeatureKind, GemError, SupportingEvidenceLink,
-    compare_reports, inspect_file,
+    ComparisonOptions, ComparisonReport, FeatureKind, FunctionComparisonOptions,
+    FunctionComparisonReport, GemError, SupportingEvidenceLink, compare_reports, inspect_file,
 };
 use gem_store::Registry;
 use serde::Serialize;
 
 use crate::build_options;
 use crate::cli::{
-    CompareArgs, CompareCommand, CompareFilesArgs, CompareFilterOptions, CompareSamplesArgs,
+    CompareArgs, CompareCommand, CompareFilesArgs, CompareFilterOptions, CompareFunctionsArgs,
+    CompareSamplesArgs,
 };
 use crate::sample::resolve_data_root;
 
@@ -24,7 +25,109 @@ pub(crate) fn run(args: CompareArgs, out: &mut impl Write) -> Result<ExitCode, B
             run_compare_samples(&root, samples_args, out)
         }
         CompareCommand::Files(files_args) => run_compare_files(files_args, out),
+        CompareCommand::Functions(functions_args) => {
+            let root = resolve_data_root(args.data_dir);
+            run_compare_functions(&root, functions_args, out)
+        }
     }
+}
+
+fn run_compare_functions(
+    root: &Path,
+    args: CompareFunctionsArgs,
+    out: &mut impl Write,
+) -> Result<ExitCode, Box<dyn Error>> {
+    if args.sha256s.len() < 2 {
+        return Err("provide at least two sample SHA-256 digests".into());
+    }
+    let options = FunctionComparisonOptions {
+        max_supporting_per_match: args.max_supporting.unwrap_or(1_000),
+    };
+    options.validate()?;
+    let registry = Registry::open(root)?;
+    let refs: Vec<&str> = args.sha256s.iter().map(String::as_str).collect();
+    let report = registry.compare_function_samples(&refs, &options)?;
+    if let Some(path) = &args.output {
+        write_json_report_file(path, &report)?;
+    }
+    if args.json {
+        writeln!(out, "{}", serde_json::to_string_pretty(&report)?)?;
+    } else {
+        print_function_report(&report, out)?;
+        if let Some(path) = &args.output {
+            writeln!(
+                out,
+                "exported function comparison report: {}",
+                path.display()
+            )?;
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn print_function_report(
+    report: &FunctionComparisonReport,
+    out: &mut impl Write,
+) -> Result<(), Box<dyn Error>> {
+    writeln!(
+        out,
+        "function comparison: samples={} functions={} names={} metadata={} calls={} control_flow={} missing_evidence={}",
+        report.summary.sample_count,
+        report.summary.function_count,
+        report.summary.shared_name_match_count,
+        report.summary.shared_metadata_match_count,
+        report.summary.shared_call_pattern_count,
+        report.summary.shared_control_flow_count,
+        report.summary.missing_evidence_count
+    )?;
+    for sample in &report.samples {
+        writeln!(
+            out,
+            "  {} functions={} referenced={} control_flow={}",
+            sample.sha256,
+            sample.function_count,
+            sample.referenced_function_count,
+            sample.functions_with_control_flow
+        )?;
+    }
+    for item in &report.shared_name_matches {
+        writeln!(
+            out,
+            "shared function name {} ({}) across {} samples",
+            item.normalized_name, item.match_precision, item.sample_count
+        )?;
+    }
+    for item in &report.shared_metadata_matches {
+        writeln!(
+            out,
+            "shared function metadata size={} convention={} signature={}",
+            item.metadata.size_bytes, item.metadata.calling_convention, item.metadata.signature
+        )?;
+    }
+    for item in &report.shared_imported_call_patterns {
+        writeln!(
+            out,
+            "shared imported-call pattern [{}]",
+            item.pattern.join(", ")
+        )?;
+    }
+    for item in &report.shared_control_flow_patterns {
+        writeln!(
+            out,
+            "shared control-flow fingerprint {} blocks={} edges={}",
+            item.fingerprint, item.block_count, item.edge_count
+        )?;
+    }
+    for item in &report.missing_evidence {
+        writeln!(
+            out,
+            "missing {} evidence for {}: {}",
+            item.category,
+            item.sample_sha256.as_deref().unwrap_or("all samples"),
+            item.detail
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn build_comparison_options(
