@@ -3,9 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use gem_core::{
     AnalysisEntity, ComparableObservation, ComparisonOptions, ComparisonReport, FeatureKind,
     FileFormat, FunctionComparisonOptions, FunctionComparisonReport, GemError, MatchPrecision,
-    SampleEntity, SampleEvidenceInput, SupportingEvidenceLink,
+    RuntimeCorrelationReport, SampleEntity, SampleEvidenceInput, SupportingEvidenceLink,
     compare_functions as core_compare_functions, compare_samples as core_compare_samples,
-    normalize_observation, normalize_query_value,
+    correlate_runtime_evidence as core_correlate_runtime, normalize_observation,
+    normalize_query_value,
 };
 
 use crate::error::StoreError;
@@ -17,6 +18,42 @@ use crate::model::{
 use crate::registry::Registry;
 
 impl Registry {
+    pub fn correlate_runtime_analyses(
+        &self,
+        sample_sha256: &str,
+        static_analysis_id: &str,
+        runtime_analysis_id: &str,
+    ) -> Result<RuntimeCorrelationReport, StoreError> {
+        let sample = self.require_sample(sample_sha256)?;
+        let input = self.build_sample_evidence_input(&sample)?;
+        let has_static = input
+            .analyses
+            .iter()
+            .any(|item| item.analysis_id == static_analysis_id);
+        let runtime_analysis = input
+            .analyses
+            .iter()
+            .find(|item| item.analysis_id == runtime_analysis_id);
+        if !has_static || runtime_analysis.is_none() {
+            return Err(StoreError::Inspection(GemError::InvalidComparison(
+                "both selected analyses must belong to the registered sample".to_string(),
+            )));
+        }
+        if runtime_analysis.is_some_and(|analysis| analysis.source.name != "gdb") {
+            return Err(StoreError::Inspection(GemError::InvalidComparison(
+                "runtime correlation requires a GDB analysis as the runtime evidence source"
+                    .to_string(),
+            )));
+        }
+        Ok(core_correlate_runtime(
+            sample_sha256,
+            static_analysis_id,
+            runtime_analysis_id,
+            &input.observations,
+            &input.observations,
+        )?)
+    }
+
     pub fn compare_function_samples(
         &self,
         sample_sha256s: &[&str],

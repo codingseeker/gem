@@ -4,14 +4,15 @@ GEM is an offline-first research engine for inspecting PE and ELF binaries and
 connecting evidence across samples. It complements specialist tools instead of
 replacing them, and it never executes a sample.
 
-**Status:** Milestones 0–6 are implemented. GEM can identify, hash, inspect, and
+**Status:** Milestones 0–8 are implemented. GEM can identify, hash, inspect, and
 extract strings from harmless PE32, PE32+, and ELF fixtures; register samples in
 a local SQLite-backed, content-addressed store; verify stored bytes against
 recorded digests; and ingest, persist, query, and deterministically export
 versioned evidence and provenance bundles. It can import YARA, capa, and Ghidra
 static-analysis evidence, compare binaries and stored evidence across samples,
-and produce provenance-linked function comparison reports. Reports expose
-missing evidence and limitations and do not claim authorship from similarities.
+run an experimental PE raw-range audit, and import researcher-collected GDB
+events for static/runtime correlation. Reports expose evidence gaps and
+limitations; GEM does not launch debuggers or infer authorship from similarity.
 
 See [`context.md`](context.md) for product principles and [`todo.md`](todo.md)
 for the full milestone plan. The complete documentation index is
@@ -20,6 +21,9 @@ for the full milestone plan. The complete documentation index is
 The adapter and function-report contracts are documented in
 [`docs/analysis-adapters-v1.md`](docs/analysis-adapters-v1.md) and
 [`docs/function-comparison-v1.md`](docs/function-comparison-v1.md).
+Milestone 7 and 8 workflows are documented in
+[`docs/pe-layout-research-v1.md`](docs/pe-layout-research-v1.md) and
+[`docs/runtime-evidence-v1.md`](docs/runtime-evidence-v1.md).
 
 ## Safety
 

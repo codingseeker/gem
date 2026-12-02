@@ -39,8 +39,80 @@ pub(crate) enum Command {
     Evidence(EvidenceArgs),
     /// Import static-analysis results from YARA, capa, or Ghidra.
     Analysis(AnalysisArgs),
+    /// Run focused native static research routines.
+    Native(NativeArgs),
+    /// Import manually collected GDB runtime evidence and correlate it.
+    Runtime(RuntimeArgs),
     Compare(CompareArgs),
     Query(QueryArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct NativeArgs {
+    #[arg(long, global = true)]
+    pub(crate) data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    pub(crate) action: NativeCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum NativeCommand {
+    PeLayout(PeLayoutArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct PeLayoutArgs {
+    pub(crate) path: PathBuf,
+    #[arg(long)]
+    pub(crate) analysis_id: String,
+    #[arg(long)]
+    pub(crate) ingest: bool,
+    #[arg(long)]
+    pub(crate) json: bool,
+    #[arg(long, default_value_t = DEFAULT_MAX_FILE_SIZE)]
+    pub(crate) max_file_size: u64,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct RuntimeArgs {
+    #[arg(long, global = true)]
+    pub(crate) data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    pub(crate) action: RuntimeCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum RuntimeCommand {
+    Import(RuntimeImportArgs),
+    Correlate(RuntimeCorrelateArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct RuntimeImportArgs {
+    pub(crate) path: PathBuf,
+    #[arg(long)]
+    pub(crate) sample: String,
+    #[arg(long)]
+    pub(crate) analysis_id: String,
+    #[arg(long)]
+    pub(crate) analyst: Option<String>,
+    #[arg(long, default_value_t = DEFAULT_MAX_EVIDENCE_FILE_SIZE)]
+    pub(crate) max_file_size: u64,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct RuntimeCorrelateArgs {
+    pub(crate) sample: String,
+    #[arg(long)]
+    pub(crate) static_analysis_id: String,
+    #[arg(long)]
+    pub(crate) runtime_analysis_id: String,
+    #[arg(long)]
+    pub(crate) output: Option<PathBuf>,
+    #[arg(long)]
+    pub(crate) json: bool,
 }
 
 #[derive(Debug, Args)]

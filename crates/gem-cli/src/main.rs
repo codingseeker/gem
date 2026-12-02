@@ -4,8 +4,10 @@ mod analysis;
 mod cli;
 mod compare;
 mod evidence;
+mod native;
 mod output;
 mod query;
+mod runtime;
 mod sample;
 
 use std::error::Error;
@@ -102,6 +104,8 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
         Command::Sample(args) => sample::run(args, &mut out)?,
         Command::Evidence(args) => evidence::run(args, &mut out)?,
         Command::Analysis(args) => analysis::run(args, &mut out)?,
+        Command::Native(args) => native::run(args, &mut out)?,
+        Command::Runtime(args) => runtime::run(args, &mut out)?,
         Command::Compare(args) => compare::run(args, &mut out)?,
         Command::Query(args) => query::run(args, &mut out)?,
     };

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "debugger": {"name": "gdb", "version": "15.1", "command": "user initiated batch capture; command details redacted", "configuration": {"architecture": "x86_64", "pagination": false}},
+  "session": {"session_id": "gdb-session-fixture-1", "user_initiated": true, "started_at_unix": 1764000000, "process": {"pid": 1234, "executable_sha256": "9605f10af2e9cd4f56aaac5903c50c465928fcd9fd3d659a05e78efddbf66afa", "target": "x86_64-linux-gnu", "architecture": "x86_64"}},
+  "events": [
+    {"event_id": "trace-open-config", "sequence": 1, "timestamp_ms": 12, "thread_id": "1", "event_type": "function_call", "value": "CreateFileW called for configuration path", "address": "0x401020", "function": "open_config", "prediction_id": "pred-open-config", "outcome": "observed"},
+    {"event_id": "trace-temp-file", "sequence": 2, "timestamp_ms": 19, "thread_id": "1", "event_type": "function_call", "value": "temporary-file creation was not observed in this trace", "address": null, "function": null, "prediction_id": "pred-temp-file", "outcome": "not_observed"},
+    {"event_id": "trace-registry-write", "sequence": 3, "timestamp_ms": 24, "thread_id": "1", "event_type": "state_change", "value": "captured state conflicts with the static registry-write prediction", "address": "0x401080", "function": "write_registry", "prediction_id": "pred-registry-write", "outcome": "contradicts"},
+    {"event_id": "trace-unmapped", "sequence": 4, "timestamp_ms": 30, "thread_id": "1", "event_type": "breakpoint", "value": "event without a linked static prediction", "address": "0x401100", "function": null, "prediction_id": null, "outcome": null}
+  ]
+}

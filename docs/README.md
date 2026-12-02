@@ -19,4 +19,21 @@ checklist are maintained in the repository-root `context.md` and `todo.md`.
   and Ghidra import boundaries and limitations.
 - [`function-comparison-v1.md`](function-comparison-v1.md) — function-level
   comparison report contract.
+- [`pe-layout-research-v1.md`](pe-layout-research-v1.md) — experimental PE
+  file-backed range audit, output, and limitations.
+- [`runtime-evidence-v1.md`](runtime-evidence-v1.md) — manual GDB event import
+  and explicit static/runtime correlation workflow.
+
+## Milestone reports
+
+- [`phase3-report.md`](phase3-report.md) — evidence and provenance engine.
+- [`phase4-report.md`](phase4-report.md) — cross-sample comparison engine.
+- [`phase5-report.md`](phase5-report.md) — static analysis integrations.
+- [`phase6-report.md`](phase6-report.md) — function-level research.
+- [`phase7-report.md`](phase7-report.md) — native PE layout research.
+- [`phase8-report.md`](phase8-report.md) — runtime evidence integration.
+
+Milestone reports record delivered behavior, limitations, and checks actually
+run. Tool-specific runtime validation is stated separately from fixture-backed
+import validation.
 

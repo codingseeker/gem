@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "analysis": {
+    "analysis_id": "static-predictions-fixture",
+    "sample_sha256": "9605f10af2e9cd4f56aaac5903c50c465928fcd9fd3d659a05e78efddbf66afa",
+    "source": {"kind": "analyst", "name": "fixture-static-predictions", "version": "1", "analyst": "fixture-author", "command_or_method": "synthetic harmless fixture", "configuration": {}},
+    "created_at_unix": null,
+    "notes": null
+  },
+  "sample": null,
+  "artifacts": [],
+  "observations": [
+    {"observation_id": "static-prediction-supported", "sample_sha256": "9605f10af2e9cd4f56aaac5903c50c465928fcd9fd3d659a05e78efddbf66afa", "observation_type": "capability", "custom_type": null, "value": "opens a configuration file", "raw_value": "open", "normalized_value": null, "attributes": {"prediction_id": "pred-open-config"}, "locations": [], "confidence": "medium", "verification_status": "inferred", "limitations": [], "provenance": {"rule_id": null, "rule_name": null, "raw_source_ref": "fixture", "note": null}},
+    {"observation_id": "static-prediction-unconfirmed", "sample_sha256": "9605f10af2e9cd4f56aaac5903c50c465928fcd9fd3d659a05e78efddbf66afa", "observation_type": "capability", "custom_type": null, "value": "creates a temporary file", "raw_value": "mkstemp", "normalized_value": null, "attributes": {"prediction_id": "pred-temp-file"}, "locations": [], "confidence": "low", "verification_status": "inferred", "limitations": [], "provenance": {"rule_id": null, "rule_name": null, "raw_source_ref": "fixture", "note": null}},
+    {"observation_id": "static-prediction-conflict", "sample_sha256": "9605f10af2e9cd4f56aaac5903c50c465928fcd9fd3d659a05e78efddbf66afa", "observation_type": "capability", "custom_type": null, "value": "writes a registry value", "raw_value": "reg_set_value", "normalized_value": null, "attributes": {"prediction_id": "pred-registry-write"}, "locations": [], "confidence": "medium", "verification_status": "inferred", "limitations": [], "provenance": {"rule_id": null, "rule_name": null, "raw_source_ref": "fixture", "note": null}}
+  ],
+  "relationships": []
+}

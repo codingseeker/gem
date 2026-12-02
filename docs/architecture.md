@@ -1,7 +1,7 @@
 # GEM Architecture and Conventions
 
-Status: updated for Milestone 6 (2026-12-02). This document records the decisions
-used to implement Milestones 0–6 and the boundaries later milestones should
+Status: updated for Milestone 8 (2026-12-02). This document records the decisions
+used to implement Milestones 0–8 and the boundaries later milestones should
 respect.
 
 ## 1. Scope and principles
@@ -47,6 +47,8 @@ depend on core/store domain types, not on the CLI.
 | `compare` | Pair and collection reports, evidence links, missing evidence, and limits |
 | `adapters` | Version-gated tool JSON conversion into validated evidence bundles |
 | `function_compare` | Function-level cross-sample matches with bounded supporting evidence |
+| `pe_layout` | Experimental PE raw file-range audit and evidence bundle generation |
+| `runtime` | GDB event import validation and static/runtime evidence correlation |
 
 ### Module boundaries (`gem-store`)
 
@@ -57,7 +59,7 @@ depend on core/store domain types, not on the CLI.
 | `paths` | Digest-based layout, path traversal checks, directory safety |
 | `registry` | SQLite schema/migrations, sample import, lookup, listing, verification |
 | `evidence` | SQLite v2 evidence schema, transactional ingestion, and deterministic retrieval |
-| `compare` | Registry-backed feature/function comparisons and evidence queries |
+| `compare` | Registry-backed feature/function/runtime comparisons and evidence queries |
 
 ### Module boundaries (`gem-cli`)
 
@@ -70,6 +72,8 @@ depend on core/store domain types, not on the CLI.
 | `compare` | File, evidence, and function comparison commands and report rendering |
 | `query` | Observation, feature, and shared-sample query commands |
 | `analysis` | Bounded YARA, capa, and Ghidra result import dispatch |
+| `native` | Focused native research commands, currently PE file-layout audit |
+| `runtime` | Manual GDB event import and explicit static/runtime correlation |
 | `main` | Dispatch, writer setup, exit codes, broken-pipe handling |
 
 ## 3. Data flow
@@ -92,7 +96,25 @@ fingerprints are reported independently with source analysis and observation
 links. It does not generate a combined score or attribution conclusion. See
 [`function-comparison-v1.md`](function-comparison-v1.md).
 
-## 4. Decisions added for Milestones 5–6
+### Native audit and manually collected runtime evidence
+
+```text
+PE bytes ─► goblin parse ─► bounded raw file-range audit ─► PE layout Evidence v1
+                                                                  │
+                                                      optional registry ingest
+
+user-controlled GDB session ─► researcher-authored event JSON ─► validation/import
+                                                               │
+static prediction IDs ──────────────────────────────────────────┴─► explicit correlation report
+```
+
+The PE audit classifies parsed raw ranges without assigning meaning to
+unclaimed bytes. Runtime import requires an explicitly user-initiated session
+and preserves GDB source/session information; the CLI contains no GDB launch or
+target execution command. See [`pe-layout-research-v1.md`](pe-layout-research-v1.md)
+and [`runtime-evidence-v1.md`](runtime-evidence-v1.md).
+
+## 4. Decisions added for Milestones 5–8
 
 ### ADR-017: Version-gated adapters retain tool provenance
 
@@ -108,6 +130,22 @@ Function identity is scoped by sample and entry address, with analysis and
 observation IDs retained as provenance. Function matching is separate from
 general feature comparison and requires at least two distinct samples. Exact
 graph fingerprints are reported only when exported graph data is present.
+
+### ADR-019: The native PE experiment audits file-backed ranges
+
+The focused native research question is whether parsed PE file bytes are
+accounted for by headers, sections, COFF symbols/strings, and the certificate
+table. The implementation reuses `goblin` for parsing and adds deterministic
+range accounting, overlap diagnostics, and unclaimed-tail reporting. It does
+not duplicate a general PE parser or assign semantic meaning to unclaimed data.
+
+### ADR-020: Runtime evidence is imported, never launched
+
+GDB workflow is strictly researcher initiated. GEM accepts a bounded structured
+event report, binds it to a registered sample digest and debugger version, and
+correlates explicit prediction IDs across selected analyses. Missing trace
+events are reported as not evaluated, while supplied outcomes retain their
+confidence and verification states. No CLI operation launches GDB or a sample.
 
 ### Inspection
 

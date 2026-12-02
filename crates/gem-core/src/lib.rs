@@ -18,6 +18,8 @@ pub mod inspect;
 pub mod model;
 pub mod normalize;
 pub mod pe;
+pub mod pe_layout;
+pub mod runtime;
 pub mod strings;
 
 pub use adapters::{ADAPTER_SCHEMA_VERSION, AdapterKind, AdapterOptions, adapt_tool_report};
@@ -49,5 +51,12 @@ pub use model::*;
 pub use normalize::{
     FeatureKind, NormalizedFeature, normalize_import, normalize_library, normalize_observation,
     normalize_parts, normalize_query_value, normalize_string, normalize_symbol,
+};
+pub use pe_layout::{
+    PE_LAYOUT_METHOD, PE_LAYOUT_SCHEMA_VERSION, PeLayoutAuditReport, audit_pe_layout,
+};
+pub use runtime::{
+    GDB_RUNTIME_SCHEMA_VERSION, RUNTIME_CORRELATION_SCHEMA_VERSION, RuntimeCorrelationReport,
+    RuntimeImportOptions, adapt_gdb_report, correlate_runtime_evidence,
 };
 pub use strings::{StringScanOptions, extract_strings};
