@@ -420,8 +420,11 @@ pub fn correlate_runtime_evidence(
     let mut not_evaluated = 0;
     let mut matched_event_ids = BTreeSet::new();
     for prediction in &predictions {
-        let prediction_id = prediction.observation.attributes["prediction_id"]
-            .as_str()
+        let prediction_id = prediction
+            .observation
+            .attributes
+            .get("prediction_id")
+            .and_then(Value::as_str)
             .unwrap_or_default();
         let matches = events_by_prediction.get(prediction_id);
         if let Some(matches) = matches.filter(|events| !events.is_empty()) {
@@ -581,6 +584,12 @@ fn parse_address(value: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::unwrap_used
+    )]
     use super::*;
 
     const SAMPLE: &str = "9605f10af2e9cd4f56aaac5903c50c465928fcd9fd3d659a05e78efddbf66afa";

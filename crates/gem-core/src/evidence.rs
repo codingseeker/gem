@@ -969,6 +969,141 @@ pub fn evidence_from_inspection(
             });
         }
 
+        for (index, section) in pe.sections.iter().enumerate() {
+            if let Some(triage) = &report.pe_triage
+                && let Some(section_entropy) = triage
+                    .entropy
+                    .sections
+                    .iter()
+                    .find(|entry| entry.index == index)
+                && let Some(sha256) = &section_entropy.sha256
+            {
+                let mut attrs = BTreeMap::new();
+                attrs.insert("section_index".to_string(), json!(index));
+                attrs.insert("section_name".to_string(), json!(section.name));
+                attrs.insert("raw_offset".to_string(), json!(section.raw_offset));
+                attrs.insert("raw_size".to_string(), json!(section.raw_size));
+                observations.push(ObservationEntity {
+                    observation_id: format!("obs-pe-section-sha256-{index}"),
+                    sample_sha256: Some(report.sha256.clone()),
+                    observation_type: ObservationType::Custom,
+                    custom_type: Some("pe.section_sha256".to_string()),
+                    value: sha256.clone(),
+                    raw_value: Some(sha256.clone()),
+                    normalized_value: Some(sha256.to_ascii_lowercase()),
+                    attributes: attrs,
+                    locations: vec![SourceLocation {
+                        file_offset: Some(section.raw_offset),
+                        rva: Some(section.virtual_address),
+                        size: Some(section.raw_size),
+                        section: Some(section.name.clone()),
+                        detail: Some("PE section raw-byte SHA-256".to_string()),
+                        ..SourceLocation::default()
+                    }],
+                    confidence: Confidence::Verified,
+                    verification_status: VerificationStatus::Verified,
+                    limitations: Vec::new(),
+                    provenance: None,
+                });
+            }
+        }
+
+        if let Some(triage) = &report.pe_triage {
+            if let Some(imphash) = &triage.imphash {
+                observations.push(ObservationEntity {
+                    observation_id: "obs-pe-imphash-0".to_string(),
+                    sample_sha256: Some(report.sha256.clone()),
+                    observation_type: ObservationType::Custom,
+                    custom_type: Some("pe.imphash".to_string()),
+                    value: imphash.clone(),
+                    raw_value: Some(imphash.clone()),
+                    normalized_value: Some(imphash.to_ascii_lowercase()),
+                    attributes: BTreeMap::new(),
+                    locations: Vec::new(),
+                    confidence: Confidence::Verified,
+                    verification_status: VerificationStatus::Verified,
+                    limitations: Vec::new(),
+                    provenance: None,
+                });
+            }
+            if let Some(rich) = &triage.rich_header {
+                let mut attrs = BTreeMap::new();
+                attrs.insert("checksum".to_string(), json!(rich.checksum));
+                attrs.insert("checksum_valid".to_string(), json!(rich.checksum_valid));
+                observations.push(ObservationEntity {
+                    observation_id: "obs-pe-rich-hash-0".to_string(),
+                    sample_sha256: Some(report.sha256.clone()),
+                    observation_type: ObservationType::Custom,
+                    custom_type: Some("pe.rich_hash".to_string()),
+                    value: rich.rich_hash_md5.clone(),
+                    raw_value: Some(rich.rich_hash_md5.clone()),
+                    normalized_value: Some(rich.rich_hash_md5.to_ascii_lowercase()),
+                    attributes: attrs,
+                    locations: Vec::new(),
+                    confidence: Confidence::Verified,
+                    verification_status: VerificationStatus::Verified,
+                    limitations: Vec::new(),
+                    provenance: None,
+                });
+            }
+            if let Some(debug) = &triage.debug {
+                let mut pdb_emitted = false;
+                let mut guid_emitted = false;
+                for entry in &debug.entries {
+                    let Some(code_view) = &entry.code_view else {
+                        continue;
+                    };
+                    let location = SourceLocation {
+                        file_offset: entry.payload_file_offset,
+                        detail: Some(format!("CodeView {} record", code_view.signature)),
+                        ..SourceLocation::default()
+                    };
+                    if !pdb_emitted && let Some(path) = &code_view.pdb_path {
+                        let normalized = path.replace('\\', "/").to_ascii_lowercase();
+                        let mut attrs = BTreeMap::new();
+                        attrs.insert("signature".to_string(), json!(code_view.signature));
+                        observations.push(ObservationEntity {
+                            observation_id: "obs-pe-pdb-path-0".to_string(),
+                            sample_sha256: Some(report.sha256.clone()),
+                            observation_type: ObservationType::Custom,
+                            custom_type: Some("pe.pdb_path".to_string()),
+                            value: path.clone(),
+                            raw_value: Some(path.clone()),
+                            normalized_value: Some(normalized),
+                            attributes: attrs,
+                            locations: vec![location.clone()],
+                            confidence: Confidence::Verified,
+                            verification_status: VerificationStatus::Verified,
+                            limitations: Vec::new(),
+                            provenance: None,
+                        });
+                        pdb_emitted = true;
+                    }
+                    if !guid_emitted && let Some(guid) = &code_view.guid {
+                        let mut attrs = BTreeMap::new();
+                        attrs.insert("signature".to_string(), json!(code_view.signature));
+                        attrs.insert("age".to_string(), json!(code_view.age));
+                        observations.push(ObservationEntity {
+                            observation_id: "obs-pe-pdb-guid-0".to_string(),
+                            sample_sha256: Some(report.sha256.clone()),
+                            observation_type: ObservationType::Custom,
+                            custom_type: Some("pe.pdb_guid".to_string()),
+                            value: guid.clone(),
+                            raw_value: Some(guid.clone()),
+                            normalized_value: Some(guid.to_ascii_lowercase()),
+                            attributes: attrs,
+                            locations: vec![location],
+                            confidence: Confidence::Verified,
+                            verification_status: VerificationStatus::Verified,
+                            limitations: Vec::new(),
+                            provenance: None,
+                        });
+                        guid_emitted = true;
+                    }
+                }
+            }
+        }
+
         for (index, library) in pe.libraries.iter().enumerate() {
             observations.push(ObservationEntity {
                 observation_id: format!("obs-pe-library-{index}"),
@@ -1238,6 +1373,69 @@ pub fn evidence_from_inspection(
         }
     }
 
+    if let Some(file_tlsh) = &report.file_tlsh {
+        let mut attrs = BTreeMap::new();
+        attrs.insert("scope".to_string(), json!("file"));
+        attrs.insert("size_bytes".to_string(), json!(report.size_bytes));
+        observations.push(ObservationEntity {
+            observation_id: "obs-file-tlsh-0".to_string(),
+            sample_sha256: Some(report.sha256.clone()),
+            observation_type: ObservationType::Custom,
+            custom_type: Some("file.tlsh".to_string()),
+            value: file_tlsh.clone(),
+            raw_value: Some(file_tlsh.clone()),
+            normalized_value: Some(file_tlsh.to_ascii_uppercase()),
+            attributes: attrs,
+            locations: vec![SourceLocation {
+                file_offset: Some(0),
+                size: Some(report.size_bytes),
+                detail: Some("full-file TLSH digest".to_string()),
+                ..SourceLocation::default()
+            }],
+            confidence: Confidence::Verified,
+            verification_status: VerificationStatus::Verified,
+            limitations: Vec::new(),
+            provenance: None,
+        });
+    }
+
+    for section in &report.section_tlsh {
+        let Some(section_tlsh) = &section.tlsh else {
+            continue;
+        };
+        let mut attrs = BTreeMap::new();
+        attrs.insert("section_index".to_string(), json!(section.index));
+        attrs.insert("section_name".to_string(), json!(section.name));
+        attrs.insert("raw_offset".to_string(), json!(section.raw_offset));
+        attrs.insert("raw_size".to_string(), json!(section.raw_size));
+        attrs.insert("scope".to_string(), json!("section"));
+        observations.push(ObservationEntity {
+            observation_id: format!("obs-section-tlsh-{}", section.index),
+            sample_sha256: Some(report.sha256.clone()),
+            observation_type: ObservationType::Custom,
+            custom_type: Some("section.tlsh".to_string()),
+            value: section_tlsh.clone(),
+            raw_value: Some(section_tlsh.clone()),
+            normalized_value: Some(section_tlsh.to_ascii_uppercase()),
+            attributes: attrs,
+            locations: vec![SourceLocation {
+                file_offset: Some(section.raw_offset),
+                size: Some(section.raw_size),
+                section: if section.name.is_empty() {
+                    None
+                } else {
+                    Some(section.name.clone())
+                },
+                detail: Some("executable-section TLSH digest".to_string()),
+                ..SourceLocation::default()
+            }],
+            confidence: Confidence::Verified,
+            verification_status: VerificationStatus::Verified,
+            limitations: Vec::new(),
+            provenance: None,
+        });
+    }
+
     if let Some(strings) = &report.strings {
         for (index, entry) in strings.entries.iter().enumerate() {
             let mut attrs = BTreeMap::new();
@@ -1456,6 +1654,12 @@ fn validate_location(location: &SourceLocation, observation_id: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::unwrap_used
+    )]
     use super::*;
     use crate::{InspectionOptions, inspect_bytes};
 

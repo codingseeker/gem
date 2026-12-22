@@ -43,6 +43,7 @@ pub(crate) fn run(args: CorpusArgs, out: &mut impl Write) -> Result<ExitCode, Bo
         },
         CorpusCommand::Stats(stats) => run_stats(&root, stats, out),
         CorpusCommand::Cluster(cluster) => run_cluster(&root, cluster, out),
+        CorpusCommand::Report(report) => crate::report::run_corpus(&root, report, out),
         CorpusCommand::Provenance(provenance) => run_provenance(&root, provenance, out),
     }
 }
@@ -1182,6 +1183,7 @@ fn run_cluster(
         collection: args.collection,
         pivots,
         min_size: args.min_size,
+        max_tlsh_distance: args.max_distance,
     };
     let report = registry.cluster_corpus(&query)?;
     if args.json {
@@ -1208,6 +1210,7 @@ fn cluster_pivots(by: CorpusByArg) -> Vec<CorpusPivotKind> {
         CorpusByArg::OverlaySha256 => vec![CorpusPivotKind::OverlaySha256],
         CorpusByArg::ResourceSha256 => vec![CorpusPivotKind::ResourceSha256],
         CorpusByArg::NormalizedImports => vec![CorpusPivotKind::NormalizedImports],
+        CorpusByArg::Tlsh => vec![CorpusPivotKind::Tlsh],
     }
 }
 
@@ -1219,10 +1222,12 @@ fn print_cluster_report(
     writeln!(out, "data: {}", registry.root().display())?;
     writeln!(
         out,
-        "by={} min_size={} clusters={} cross_label_collisions={} identical_sha_overlaps={}",
+        "by={} min_size={} max_tlsh_distance={} clusters={} tlsh_clusters={} cross_label_collisions={} identical_sha_overlaps={}",
         report.by.join(","),
         report.min_size,
+        report.max_tlsh_distance,
         report.clusters.len(),
+        report.tlsh_clusters.len(),
         report.cross_label_collisions.len(),
         report.identical_sha_overlaps.len()
     )?;
@@ -1262,6 +1267,49 @@ fn print_cluster_report(
         }
         for gap in &cluster.gaps {
             writeln!(out, "  gap: {gap}")?;
+        }
+    }
+    if !report.tlsh_clusters.is_empty() {
+        writeln!(out, "TLSH connected components:")?;
+        for cluster in &report.tlsh_clusters {
+            writeln!(
+                out,
+                "  pivot={} samples={} min_distance={} max_distance={} threshold={} cross_label={} cross_collection={}",
+                cluster.pivot,
+                cluster.evidence_count,
+                cluster.min_distance,
+                cluster.max_distance,
+                cluster.max_distance_threshold,
+                cluster.cross_label_collision,
+                cluster.cross_collection_overlap
+            )?;
+            for sample in &cluster.samples {
+                writeln!(
+                    out,
+                    "    sample {} tlsh={} collections={} labels={}",
+                    sample.sha256,
+                    sample.file_tlsh.as_deref().unwrap_or("n/a"),
+                    sample.collections.join(","),
+                    sample.folder_labels.join(",")
+                )?;
+            }
+            for pair in &cluster.pairwise_distances {
+                writeln!(
+                    out,
+                    "    distance {} <-> {} = {}",
+                    pair.sample_sha256_a, pair.sample_sha256_b, pair.distance
+                )?;
+            }
+            for label in &cluster.unverified_external_labels {
+                writeln!(
+                    out,
+                    "    label collection={} folder_label={} verification_status={}",
+                    label.collection, label.folder_label, label.verification_status
+                )?;
+            }
+            for gap in &cluster.gaps {
+                writeln!(out, "    gap: {gap}")?;
+            }
         }
     }
     if !report.cross_label_collisions.is_empty() {

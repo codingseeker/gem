@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gem_core::{Endianness, InspectionOptions};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 
 use crate::error::StoreError;
 use crate::model::{ImportOutcome, ImportStatus, SampleRecord, Verification};
@@ -24,7 +24,12 @@ use crate::paths::{
 pub const DATABASE_FILENAME: &str = "registry.sqlite3";
 
 /// Schema version stored in SQLite's `user_version` pragma.
-pub const DB_SCHEMA_VERSION: i64 = 3;
+pub const DB_SCHEMA_VERSION: i64 = 4;
+
+const SCHEMA_V4: &str = "
+CREATE INDEX idx_observations_sample_custom_type ON observations(sample_sha256, custom_type);
+CREATE INDEX idx_observations_analysis_custom_type ON observations(analysis_id, custom_type);
+";
 
 const SCHEMA_V1: &str = "
 CREATE TABLE samples (
@@ -81,6 +86,54 @@ impl Registry {
         migrate(&mut connection)?;
 
         Ok(Self { root, connection })
+    }
+
+    /// Open an existing registry without creating directories, database files,
+    /// or modifying schema. Returns `Ok(None)` when the data root or database is
+    /// absent so callers can perform optional read-only correlation.
+    pub fn open_read_only(root: impl AsRef<Path>) -> Result<Option<Self>, StoreError> {
+        let requested = root.as_ref();
+        if !check_directory(requested)? {
+            return Ok(None);
+        }
+        let root =
+            fs::canonicalize(requested).map_err(|error| StoreError::read(requested, error))?;
+        let database_path = root.join(DATABASE_FILENAME);
+        match fs::symlink_metadata(&database_path) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() || !metadata.is_file() {
+                    return Err(StoreError::InvalidStoragePath {
+                        path: database_path.display().to_string(),
+                        detail: "registry database must be a regular file".to_string(),
+                    });
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(StoreError::read(&database_path, error)),
+        }
+        let connection = Connection::open_with_flags(
+            &database_path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|source| StoreError::OpenDatabase {
+            path: database_path.display().to_string(),
+            source,
+        })?;
+        connection.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA busy_timeout = 5000;",
+        )?;
+        let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version > DB_SCHEMA_VERSION {
+            return Err(StoreError::SchemaVersion {
+                found: version,
+                supported: DB_SCHEMA_VERSION,
+            });
+        }
+        if version == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Self { root, connection }))
     }
 
     /// Absolute, canonical data root.
@@ -324,6 +377,9 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         }
         if version < 3 {
             transaction.execute_batch(crate::corpus::SCHEMA_V3)?;
+        }
+        if version < 4 {
+            transaction.execute_batch(SCHEMA_V4)?;
         }
         transaction.pragma_update(None, "user_version", DB_SCHEMA_VERSION)?;
         transaction.commit()?;

@@ -314,7 +314,8 @@ pub struct CorpusStats {
     pub folder_labels: Vec<String>,
 }
 
-/// Exact pivot families supported by corpus clustering.
+/// Exact pivot families supported by corpus clustering, plus TLSH fuzzy
+/// clustering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CorpusPivotKind {
@@ -324,16 +325,18 @@ pub enum CorpusPivotKind {
     OverlaySha256,
     ResourceSha256,
     NormalizedImports,
+    Tlsh,
 }
 
 impl CorpusPivotKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Imphash,
         Self::RichHash,
         Self::SectionSha256,
         Self::OverlaySha256,
         Self::ResourceSha256,
         Self::NormalizedImports,
+        Self::Tlsh,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -344,16 +347,30 @@ impl CorpusPivotKind {
             Self::OverlaySha256 => "overlay_sha256",
             Self::ResourceSha256 => "resource_sha256",
             Self::NormalizedImports => "normalized_imports",
+            Self::Tlsh => "tlsh",
         }
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CorpusClusterQuery {
     pub source: Option<String>,
     pub collection: Option<String>,
     pub pivots: Vec<CorpusPivotKind>,
     pub min_size: usize,
+    pub max_tlsh_distance: u32,
+}
+
+impl Default for CorpusClusterQuery {
+    fn default() -> Self {
+        Self {
+            source: None,
+            collection: None,
+            pivots: Vec::new(),
+            min_size: 2,
+            max_tlsh_distance: gem_core::DEFAULT_TLSH_MAX_DISTANCE,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -378,6 +395,54 @@ pub struct ClusterSample {
     pub folder_labels: Vec<String>,
     pub companion_reports: Vec<CompanionReport>,
     pub evidence: PePivots,
+    pub file_tlsh: Option<String>,
+}
+
+/// One stored sample whose full-file TLSH digest is within a requested
+/// distance threshold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TlshNeighbor {
+    pub sha256: String,
+    pub distance: u32,
+    pub tlsh: String,
+}
+
+/// Exact TLSH distance between two samples in one connected component.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TlshPairwiseDistance {
+    pub sample_sha256_a: String,
+    pub sample_sha256_b: String,
+    pub distance: u32,
+}
+
+/// Explicit external-label marker carried on TLSH clusters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorpusTlshLabel {
+    pub collection: String,
+    pub folder_label: String,
+    pub verification_status: String,
+}
+
+/// One deterministic TLSH connected component.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorpusTlshCluster {
+    pub pivot: String,
+    pub evidence_count: u64,
+    pub sample_sha256s: Vec<String>,
+    pub samples: Vec<ClusterSample>,
+    pub pairwise_distances: Vec<TlshPairwiseDistance>,
+    pub min_distance: u32,
+    pub max_distance: u32,
+    pub max_distance_threshold: u32,
+    pub collections: Vec<String>,
+    pub folder_labels: Vec<String>,
+    pub unverified_external_labels: Vec<CorpusTlshLabel>,
+    pub companion_reports: Vec<CompanionReport>,
+    pub cross_label_collision: bool,
+    pub cross_collection_overlap: bool,
+    pub lead: bool,
+    pub gaps: Vec<String>,
+    pub non_conclusions: Vec<String>,
 }
 
 /// One exact-pivot sample cluster.
@@ -419,9 +484,11 @@ pub struct CorpusClusterReport {
     pub schema_version: u32,
     pub by: Vec<String>,
     pub min_size: usize,
+    pub max_tlsh_distance: u32,
     pub source_filter: Option<String>,
     pub collection_filter: Option<String>,
     pub clusters: Vec<CorpusCluster>,
+    pub tlsh_clusters: Vec<CorpusTlshCluster>,
     pub cross_label_collisions: Vec<CorpusLead>,
     pub identical_sha_overlaps: Vec<CorpusLead>,
     pub non_conclusions: Vec<String>,

@@ -1,10 +1,16 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gem_core::{
     ArchiveChainEntry, CompanionReport, CorpusProvenance, InspectionOptions, VXUG_ORIGIN,
-    VXUG_SOURCE_URL, VXUG_VERIFICATION_STATUS, compute_pe_pivots, sha256_hex,
+    VXUG_SOURCE_URL, VXUG_VERIFICATION_STATUS, compute_pe_pivots, sha256_hex, tlsh_hash,
 };
 use gem_store::{CorpusClusterQuery, CorpusPivotKind, ImportStatus, Registry, StoreError};
 
@@ -205,6 +211,7 @@ fn provenance_links_dedupe_cas_and_preserve_multiple_labels() {
         collection: None,
         pivots: vec![CorpusPivotKind::Imphash],
         min_size: 2,
+        max_tlsh_distance: gem_core::DEFAULT_TLSH_MAX_DISTANCE,
     };
     let report = registry.cluster_corpus(&query).expect("cluster");
     assert_eq!(report.by, vec!["imphash".to_string()]);
@@ -253,6 +260,77 @@ fn provenance_links_dedupe_cas_and_preserve_multiple_labels() {
         report.identical_sha_overlaps[0].sha256.as_deref(),
         Some(sha_a.as_str())
     );
+}
+
+#[test]
+fn tlsh_clusters_are_deterministic_components_with_pairwise_distances() {
+    let directory = TempDir::new("tlsh");
+    let mut registry = Registry::open(directory.path()).expect("open registry");
+    let bytes_a = fs::read(fixture("pe_tlsh_similar_a.exe")).expect("read fixture A");
+    let bytes_b = fs::read(fixture("pe_tlsh_similar_b.exe")).expect("read fixture B");
+    let sha_a = sha256_hex(&bytes_a);
+    let sha_b = sha256_hex(&bytes_b);
+    let tlsh_a = tlsh_hash(&bytes_a).expect("hash A");
+    let tlsh_b = tlsh_hash(&bytes_b).expect("hash B");
+    let expected_distance = gem_core::tlsh_distance(&tlsh_a, &tlsh_b).expect("distance");
+    assert!(expected_distance < gem_core::DEFAULT_TLSH_MAX_DISTANCE);
+
+    for bytes in [&bytes_a, &bytes_b] {
+        registry
+            .import_bytes(bytes, None, &inspection_options())
+            .expect("import sample");
+    }
+    registry
+        .link_corpus_provenance(&sha_a, &provenance("campaign-a"))
+        .expect("link A");
+    registry
+        .link_corpus_provenance(&sha_b, &provenance("campaign-b"))
+        .expect("link B");
+
+    let query = CorpusClusterQuery {
+        source: Some("vx-underground".to_string()),
+        collection: None,
+        pivots: vec![CorpusPivotKind::Tlsh],
+        min_size: 2,
+        max_tlsh_distance: gem_core::DEFAULT_TLSH_MAX_DISTANCE,
+    };
+    let first = registry.cluster_corpus(&query).expect("cluster first");
+    let second = registry.cluster_corpus(&query).expect("cluster second");
+    assert_eq!(first, second);
+    assert_eq!(first.max_tlsh_distance, 30);
+    assert!(first.clusters.is_empty());
+    assert_eq!(first.tlsh_clusters.len(), 1);
+    let cluster = &first.tlsh_clusters[0];
+    assert_eq!(cluster.pivot, "tlsh");
+    assert_eq!(cluster.evidence_count, 2);
+    assert_eq!(cluster.sample_sha256s.len(), 2);
+    assert_eq!(cluster.pairwise_distances.len(), 1);
+    assert_eq!(cluster.pairwise_distances[0].distance, expected_distance);
+    assert_eq!(cluster.min_distance, expected_distance);
+    assert_eq!(cluster.max_distance, expected_distance);
+    assert_eq!(cluster.unverified_external_labels.len(), 2);
+    assert!(
+        cluster
+            .unverified_external_labels
+            .iter()
+            .all(|label| label.verification_status == VXUG_VERIFICATION_STATUS)
+    );
+    assert!(cluster.cross_label_collision);
+    assert!(!cluster.cross_collection_overlap);
+    assert_eq!(cluster.samples.len(), 2);
+    assert!(
+        cluster
+            .gaps
+            .iter()
+            .any(|gap| gap.contains("fuzzy structural lead"))
+    );
+
+    let strict = CorpusClusterQuery {
+        max_tlsh_distance: expected_distance.saturating_sub(1),
+        ..query
+    };
+    let strict_report = registry.cluster_corpus(&strict).expect("cluster strict");
+    assert!(strict_report.tlsh_clusters.is_empty());
 }
 
 #[test]

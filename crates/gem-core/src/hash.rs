@@ -24,7 +24,9 @@ pub fn sha256_reader<R: Read>(mut reader: R) -> io::Result<String> {
         if read == 0 {
             break;
         }
-        hasher.update(&buffer[..read]);
+        if let Some(chunk) = buffer.get(..read) {
+            hasher.update(chunk);
+        }
     }
     Ok(encode_hex(&hasher.finalize()))
 }
@@ -47,6 +49,12 @@ fn encode_hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::unwrap_used
+    )]
     use super::*;
 
     #[test]

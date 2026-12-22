@@ -876,6 +876,80 @@ def build_new_fixtures() -> dict[str, bytes]:
     security_overlay_image.overlay = b"GEM_OVERLAY_AFTER_SECURITY\n"
     fixtures["pe_security_overlay.exe"] = security_overlay_image.build()
 
+    debug_content = bytearray(b"\xb8\x00\x00\x00\x00\xc3")
+    import_rva, import_size, iat_rva, iat_size = add_imports(
+        debug_content,
+        0x1000,
+        True,
+        [("KERNEL32.dll", ["Sleep", "GetTickCount"])],
+    )
+    debug_dir_offset = append_aligned(debug_content, b"\0" * 28, 4)
+    debug_dir_rva = 0x1000 + debug_dir_offset
+    guid_bytes = bytes.fromhex("4433221166558877" + "99aabbccddeeff00")
+    codeview_payload = (
+        b"RSDS"
+        + guid_bytes
+        + struct.pack("<I", 1)
+        + b"C:\\build\\gem_fixture.pdb\0"
+    )
+    payload_offset = append_aligned(debug_content, codeview_payload, 4)
+    payload_rva = 0x1000 + payload_offset
+    write_u32_at(debug_content, debug_dir_offset + 12, 2)  # IMAGE_DEBUG_TYPE_CODEVIEW
+    write_u32_at(debug_content, debug_dir_offset + 16, len(codeview_payload))
+    write_u32_at(debug_content, debug_dir_offset + 20, payload_rva)
+    write_u32_at(debug_content, debug_dir_offset + 24, 0x400 + payload_offset)
+    fixture_strings = (
+        b"\0UPX!\0"
+        b"http://example.invalid/c2\0"
+        b"HKLM\\Software\\TestKey\0"
+        b"C:\\build\\gem_fixture.pdb\0"
+        b"C:\\Users\\analyst\\sample.dat\0"
+        b"198.51.100.42\0"
+    )
+    assert len(fixture_strings) <= 0x200
+    packed_high_entropy = bytes(range(256)) * 2
+    debug_image = PeImage(is_64=True)
+    debug_image.add_section(
+        ".text", 0x1000, 0x400, 0x600, 0x600,
+        0x60000020, debug_content,
+    )
+    debug_image.add_section(
+        "UPX0", 0x2000, 0xA00, 0x200, 0x200,
+        0x60000020, fixture_strings,
+    )
+    debug_image.add_section(
+        "UPX1", 0x3000, 0xC00, 0x200, 0x200,
+        0x60000020, packed_high_entropy,
+    )
+    debug_image.directories[1] = (import_rva, import_size)
+    debug_image.directories[6] = (debug_dir_rva, 28)
+    debug_image.directories[12] = (iat_rva, iat_size)
+    fixtures["pe_debug_iocs_upx.exe"] = debug_image.build()
+
+    # Two harmless near-identical PE fixtures for deterministic TLSH tests.
+    # The section data is deterministic pseudo-random filler with no code;
+    # fixture B differs from A in only eight bytes.
+    tlsh_content = bytearray()
+    state = 0xC0FFEE01
+    for _ in range(0x1000):
+        state = (state * 1103515245 + 12345) & 0xFFFFFFFF
+        tlsh_content.append((state >> 16) & 0xFF)
+    tlsh_image_a = PeImage(is_64=True, timestamp=0x65000000)
+    tlsh_image_a.add_section(
+        ".text", 0x1000, 0x400, 0x1000, 0x1000,
+        0x60000020, tlsh_content,
+    )
+    fixtures["pe_tlsh_similar_a.exe"] = tlsh_image_a.build()
+    tlsh_content_b = bytearray(tlsh_content)
+    for offset in range(0x180, 0x188):
+        tlsh_content_b[offset] ^= 0x5A
+    tlsh_image_b = PeImage(is_64=True, timestamp=0x65000000)
+    tlsh_image_b.add_section(
+        ".text", 0x1000, 0x400, 0x1000, 0x1000,
+        0x60000020, tlsh_content_b,
+    )
+    fixtures["pe_tlsh_similar_b.exe"] = tlsh_image_b.build()
+
     return fixtures
 
 

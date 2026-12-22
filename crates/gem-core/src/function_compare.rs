@@ -695,6 +695,12 @@ fn flatten_support(
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::unwrap_used
+    )]
     use super::*;
     use crate::{EvidenceBundle, sample_input_from_bundle};
 

@@ -1,11 +1,49 @@
 //! Human-readable output. JSON output is produced directly from the versioned
 //! core model so it stays in sync with the library.
 
+use std::fs;
 use std::io::{self, Write};
+use std::path::Path;
 
 use gem_core::{
     DiagnosticLevel, Endianness, FileFormat, InspectionReport, PeInfo, StringExtraction,
 };
+
+pub(crate) fn write_report_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("refusing to write through symbolic link {}", path.display()),
+            ));
+        }
+        if meta.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("output path {} is a directory", path.display()),
+            ));
+        }
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        if let Ok(meta) = fs::symlink_metadata(parent)
+            && meta.file_type().is_symlink()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("refusing to write under symbolic link {}", parent.display()),
+            ));
+        }
+        if !parent.exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("parent directory {} does not exist", parent.display()),
+            ));
+        }
+    }
+    fs::write(path, bytes)
+}
 
 pub(crate) fn print_inspection(report: &InspectionReport, out: &mut impl Write) -> io::Result<()> {
     writeln!(out, "path: {}", report.path)?;

@@ -292,6 +292,29 @@ pub struct StringExtraction {
     pub entries: Vec<ExtractedString>,
 }
 
+/// One executable section's TLSH digest state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TlshSection {
+    pub index: usize,
+    pub name: String,
+    pub raw_offset: u64,
+    pub raw_size: u64,
+    pub tlsh: Option<String>,
+    pub unavailable_reason: Option<String>,
+}
+
+/// Structured reason a TLSH digest could not be produced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TlshUnavailable {
+    /// Either `file` or `section`.
+    pub scope: String,
+    /// Stable reason code such as `input_too_small`.
+    pub reason: String,
+    pub message: String,
+    pub section_index: Option<usize>,
+    pub section_name: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InspectionReport {
     pub schema_version: u32,
@@ -306,7 +329,16 @@ pub struct InspectionReport {
     /// Raw-byte PE triage; populated for identifiable PE inputs even when the
     /// full parser rejects the image.
     pub pe_triage: Option<crate::pe_triage::PeTriage>,
+    /// Evidence-backed toolchain/packer indicators (never verdicts).
+    pub indicators: Vec<crate::indicators::Indicator>,
     pub elf: Option<ElfInfo>,
+    /// Standard T1 TLSH digest of the complete file, when available.
+    pub file_tlsh: Option<String>,
+    /// TLSH digests for executable raw sections (PE `IMAGE_SCN_MEM_EXECUTE`,
+    /// ELF `SHF_EXECINSTR`).
+    pub section_tlsh: Vec<TlshSection>,
+    /// Structured reasons any requested TLSH digest was unavailable.
+    pub tlsh_unavailable: Vec<TlshUnavailable>,
     pub strings: Option<StringExtraction>,
     pub diagnostics: Vec<Diagnostic>,
 }

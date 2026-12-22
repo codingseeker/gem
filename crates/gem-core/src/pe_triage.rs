@@ -36,6 +36,12 @@ pub const MAX_RESOURCE_ENTRIES: usize = 4096;
 pub const MAX_RESOURCE_LEAVES: usize = 1024;
 /// Maximum number of bytes hashed across resource leaf payloads.
 const MAX_RESOURCE_HASH_BYTES: u64 = 8 * 1024 * 1024;
+/// Maximum number of PE debug directory entries parsed.
+pub const MAX_DEBUG_ENTRIES: usize = 64;
+/// Maximum payload bytes inspected for a CodeView record.
+const MAX_DEBUG_PAYLOAD_BYTES: usize = 4096;
+/// Maximum PDB path bytes retained from a CodeView record.
+pub const MAX_PDB_PATH_BYTES: usize = 512;
 /// Maximum output bytes retained for bounded names and strings.
 const MAX_TRIAGE_STRING_BYTES: usize = 512;
 /// Fixed future cutoff (2050-01-01T00:00:00Z) for the timestamp diagnostic.
@@ -66,9 +72,12 @@ pub struct PeEntropy {
 pub struct PeSectionEntropy {
     pub index: usize,
     pub name: String,
+    pub virtual_size: u64,
     pub raw_offset: u64,
     pub raw_size: u64,
+    pub characteristics: u32,
     pub hashed_size: u64,
+    pub sha256: Option<String>,
     pub entropy: Option<f64>,
     pub clamped_to_eof: bool,
 }
@@ -221,6 +230,42 @@ pub struct PeResourceSummary {
     pub entries_visited: usize,
 }
 
+/// Decoded CodeView debug record (`RSDS` or `NB10`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeCodeView {
+    pub signature: String,
+    pub guid: Option<String>,
+    pub age: u32,
+    pub pdb_path: Option<String>,
+}
+
+/// One `IMAGE_DEBUG_DIRECTORY` entry with bounded CodeView metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeDebugEntry {
+    pub index: usize,
+    pub entry_file_offset: u64,
+    pub characteristics: u32,
+    pub timestamp: u32,
+    pub major_version: u16,
+    pub minor_version: u16,
+    pub debug_type: u32,
+    pub size_of_data: u32,
+    pub address_of_raw_data: u32,
+    pub pointer_to_raw_data: u32,
+    pub payload_file_offset: Option<u64>,
+    pub code_view: Option<PeCodeView>,
+    pub truncated: bool,
+}
+
+/// Summary of `DataDirectory[6]` (`IMAGE_DIRECTORY_ENTRY_DEBUG`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeDebugDirectory {
+    pub directory_rva: u64,
+    pub directory_size: u64,
+    pub entries: Vec<PeDebugEntry>,
+    pub truncated: bool,
+}
+
 /// Shared raw-byte PE triage output.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PeTriage {
@@ -233,6 +278,7 @@ pub struct PeTriage {
     pub delay_imports: Option<PeDelayImports>,
     pub security_directory: Option<PeSecurityDirectory>,
     pub resources: Option<PeResourceSummary>,
+    pub debug: Option<PeDebugDirectory>,
     pub diagnostics: Vec<PeTriageDiagnostic>,
 }
 
@@ -262,7 +308,10 @@ impl RawSection {
             .iter()
             .position(|byte| *byte == 0)
             .unwrap_or(self.name_raw.len());
-        &self.name_raw[..end]
+        self.name_raw
+            .as_slice()
+            .get(..end)
+            .unwrap_or(self.name_raw.as_slice())
     }
 
     fn is_executable(&self) -> bool {
@@ -389,13 +438,28 @@ impl<'a> RawPe<'a> {
                 });
                 break;
             };
-            let mut name_raw = [0_u8; 8];
-            name_raw.copy_from_slice(&header[0..8]);
+            let Some(name_bytes) = header
+                .get(0..8)
+                .and_then(|slice| <[u8; 8]>::try_from(slice).ok())
+            else {
+                diagnostics.push(PeTriageDiagnostic {
+                    code: "pe_section_table_truncated".to_string(),
+                    message: format!(
+                        "PE section header {index} at file offset {header_offset:#x} is truncated"
+                    ),
+                });
+                break;
+            };
+            let name_raw = name_bytes;
             let name_end = name_raw
                 .iter()
                 .position(|byte| *byte == 0)
                 .unwrap_or(name_raw.len());
-            let name = String::from_utf8_lossy(&name_raw[..name_end]).into_owned();
+            let name_bytes = name_raw
+                .as_slice()
+                .get(..name_end)
+                .unwrap_or(name_raw.as_slice());
+            let name = String::from_utf8_lossy(name_bytes).into_owned();
             sections.push(RawSection {
                 index,
                 header_offset,
@@ -552,7 +616,8 @@ impl<'a> RawPe<'a> {
             .iter()
             .position(|byte| *byte == 0)
             .unwrap_or(capped.len());
-        Some(String::from_utf8_lossy(&capped[..end]).into_owned())
+        let end_slice = capped.get(..end).unwrap_or(capped);
+        Some(String::from_utf8_lossy(end_slice).into_owned())
     }
 }
 
@@ -597,7 +662,9 @@ fn shannon_entropy(data: &[u8]) -> f64 {
     }
     let mut counts = [0_u64; 256];
     for byte in data {
-        counts[usize::from(*byte)] += 1;
+        if let Some(count) = counts.get_mut(usize::from(*byte)) {
+            *count = count.saturating_add(1);
+        }
     }
     let total = data.len() as f64;
     let mut entropy = 0.0_f64;
@@ -636,27 +703,35 @@ fn parse_rich_header(pe: &RawPe<'_>) -> Option<PeRichHeader> {
     let raw_data = rich_data.get(..rich_position)?;
     let mut clear_data = Vec::with_capacity(raw_data.len());
     for (index, byte) in raw_data.iter().enumerate() {
-        clear_data.push(*byte ^ key_bytes[index % 4]);
+        let key_byte = key_bytes.get(index % 4).copied().unwrap_or(0);
+        clear_data.push(*byte ^ key_byte);
     }
     if clear_data.is_empty() {
         return None;
     }
 
-    let header_ok = dwords.len() >= 4
-        && dwords[0] ^ key == RICH_DANS
-        && dwords[1] == key
-        && dwords[2] == key
-        && dwords[3] == key;
+    let header_ok = matches!(
+        dwords.get(0..4),
+        Some([first, second, third, fourth])
+            if *first ^ key == RICH_DANS
+                && *second == key
+                && *third == key
+                && *fourth == key
+    );
 
     let mut entries = Vec::new();
     let mut truncated = false;
     let mut raw_index = 4_usize;
-    while raw_index + 1 < dwords.len() {
-        let first = dwords[raw_index];
+    while raw_index.saturating_add(1) < dwords.len() {
+        let Some(&first) = dwords.get(raw_index) else {
+            break;
+        };
         if first == RICH_MARKER {
             break;
         }
-        let second = dwords[raw_index + 1];
+        let Some(&second) = dwords.get(raw_index.saturating_add(1)) else {
+            break;
+        };
         if entries.len() >= MAX_RICH_ENTRIES {
             truncated = true;
             break;
@@ -1543,9 +1618,12 @@ fn section_entropy_values(
             values.push(PeSectionEntropy {
                 index: section.index,
                 name: section.name.clone(),
+                virtual_size: u64::from(section.virtual_size),
                 raw_offset,
                 raw_size,
+                characteristics: section.characteristics,
                 hashed_size: 0,
+                sha256: None,
                 entropy: Some(0.0),
                 clamped_to_eof: false,
             });
@@ -1572,9 +1650,12 @@ fn section_entropy_values(
         values.push(PeSectionEntropy {
             index: section.index,
             name: section.name.clone(),
+            virtual_size: u64::from(section.virtual_size),
             raw_offset,
             raw_size,
+            characteristics: section.characteristics,
             hashed_size: data.len() as u64,
+            sha256: (!data.is_empty()).then(|| sha256_hex(data)),
             entropy: Some(shannon_entropy(data)),
             clamped_to_eof: clamped,
         });
@@ -1781,6 +1862,194 @@ fn collect_anomalies(pe: &RawPe<'_>, diagnostics: &mut Vec<PeTriageDiagnostic>) 
     anomalies
 }
 
+fn format_codeview_guid(bytes: &[u8]) -> Option<String> {
+    let data1 = read_u32(bytes, 0)?;
+    let data2 = read_u16(bytes, 4)?;
+    let data3 = read_u16(bytes, 6)?;
+    let tail = bytes.get(8..16)?;
+    let mut output = format!("{data1:08x}-{data2:04x}-{data3:04x}-");
+    for (index, byte) in tail.iter().enumerate() {
+        if index == 2 {
+            output.push('-');
+        }
+        let _ = write!(output, "{byte:02x}");
+    }
+    Some(output)
+}
+
+fn parse_codeview(payload: &[u8]) -> Option<PeCodeView> {
+    if payload.starts_with(b"RSDS") {
+        if payload.len() < 24 {
+            return None;
+        }
+        let guid = format_codeview_guid(payload.get(4..20)?);
+        let age = read_u32(payload, 20)?;
+        let path_data = payload.get(24..)?;
+        let bounded = path_data
+            .get(..path_data.len().min(MAX_PDB_PATH_BYTES))
+            .unwrap_or(path_data);
+        let end = bounded
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(bounded.len());
+        let path = String::from_utf8_lossy(bounded.get(..end)?).into_owned();
+        return Some(PeCodeView {
+            signature: "RSDS".to_string(),
+            guid,
+            age,
+            pdb_path: (!path.is_empty()).then_some(path),
+        });
+    }
+    if payload.starts_with(b"NB10") {
+        if payload.len() < 16 {
+            return None;
+        }
+        let age = read_u32(payload, 12)?;
+        let path_data = payload.get(16..)?;
+        let bounded = path_data
+            .get(..path_data.len().min(MAX_PDB_PATH_BYTES))
+            .unwrap_or(path_data);
+        let end = bounded
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(bounded.len());
+        let path = String::from_utf8_lossy(bounded.get(..end)?).into_owned();
+        return Some(PeCodeView {
+            signature: "NB10".to_string(),
+            guid: None,
+            age,
+            pdb_path: (!path.is_empty()).then_some(path),
+        });
+    }
+    None
+}
+
+fn parse_debug_directory(
+    pe: &RawPe<'_>,
+    diagnostics: &mut Vec<PeTriageDiagnostic>,
+) -> Option<PeDebugDirectory> {
+    let directory = pe.directory(6)?;
+    if directory.virtual_address == 0 {
+        return None;
+    }
+    let directory_rva = u64::from(directory.virtual_address);
+    let directory_size = u64::from(directory.size);
+    let mut summary = PeDebugDirectory {
+        directory_rva,
+        directory_size,
+        entries: Vec::new(),
+        truncated: false,
+    };
+    let declared_entries = usize::try_from(directory_size / 28).unwrap_or(usize::MAX);
+    if declared_entries > MAX_DEBUG_ENTRIES {
+        summary.truncated = true;
+        diagnostics.push(PeTriageDiagnostic {
+            code: "pe_debug_entries_truncated".to_string(),
+            message: format!(
+                "debug directory declares {declared_entries} entries; capped at {MAX_DEBUG_ENTRIES}"
+            ),
+        });
+    }
+    let entry_limit = declared_entries.min(MAX_DEBUG_ENTRIES);
+    if declared_entries == 0 && directory_size > 0 {
+        summary.truncated = true;
+    }
+    for index in 0..entry_limit {
+        let Some(entry_rva) = directory_rva.checked_add((index as u64).saturating_mul(28)) else {
+            summary.truncated = true;
+            break;
+        };
+        let Some(entry_data) = pe.data_at_rva(entry_rva, 28) else {
+            summary.truncated = true;
+            break;
+        };
+        if entry_data.len() < 28 {
+            summary.truncated = true;
+            diagnostics.push(PeTriageDiagnostic {
+                code: "pe_debug_directory_truncated".to_string(),
+                message: format!("debug directory entry {index} is truncated"),
+            });
+            break;
+        }
+        let characteristics = read_u32(entry_data, 0).unwrap_or(0);
+        let timestamp = read_u32(entry_data, 4).unwrap_or(0);
+        let major_version = read_u16(entry_data, 8).unwrap_or(0);
+        let minor_version = read_u16(entry_data, 10).unwrap_or(0);
+        let debug_type = read_u32(entry_data, 12).unwrap_or(0);
+        let size_of_data = read_u32(entry_data, 16).unwrap_or(0);
+        let address_of_raw_data = read_u32(entry_data, 20).unwrap_or(0);
+        let pointer_to_raw_data = read_u32(entry_data, 24).unwrap_or(0);
+        let entry_file_offset = pe.offset_from_rva(entry_rva).unwrap_or(0);
+        let pointer_offset = u64::from(pointer_to_raw_data);
+        let payload_file_offset =
+            if pointer_to_raw_data != 0 && pointer_offset < pe.bytes.len() as u64 {
+                Some(pointer_offset)
+            } else {
+                pe.offset_from_rva(u64::from(address_of_raw_data))
+            };
+        let mut truncated = false;
+        let code_view = if size_of_data > 0 {
+            let bounded_size = usize::try_from(size_of_data)
+                .unwrap_or(usize::MAX)
+                .min(MAX_DEBUG_PAYLOAD_BYTES);
+            if let Some(offset) = payload_file_offset
+                && let Ok(start) = usize::try_from(offset)
+            {
+                let declared_end = start.saturating_add(bounded_size);
+                if declared_end > pe.bytes.len() {
+                    truncated = true;
+                }
+                let payload = pe.bytes.get(start..declared_end.min(pe.bytes.len()));
+                payload.and_then(parse_codeview)
+            } else {
+                truncated = true;
+                None
+            }
+        } else {
+            None
+        };
+        if truncated {
+            summary.truncated = true;
+        }
+        summary.entries.push(PeDebugEntry {
+            index,
+            entry_file_offset,
+            characteristics,
+            timestamp,
+            major_version,
+            minor_version,
+            debug_type,
+            size_of_data,
+            address_of_raw_data,
+            pointer_to_raw_data,
+            payload_file_offset,
+            code_view,
+            truncated,
+        });
+    }
+    Some(summary)
+}
+
+/// Checked raw PE data-directory access for indicator detection.
+pub(crate) fn raw_data_directory(bytes: &[u8], index: usize) -> Option<(u32, u32)> {
+    let pe = RawPe::new(bytes)?;
+    let directory = pe.directory(index)?;
+    (directory.virtual_address != 0 || directory.size != 0)
+        .then_some((directory.virtual_address, directory.size))
+}
+
+/// Checked RVA slice access for indicator detection.
+pub(crate) fn raw_rva_slice(bytes: &[u8], rva: u32, length: usize) -> Option<&[u8]> {
+    let pe = RawPe::new(bytes)?;
+    pe.data_at_rva(u64::from(rva), length)
+}
+
+/// Checked RVA-to-file-offset mapping for indicator detection.
+pub(crate) fn raw_rva_offset(bytes: &[u8], rva: u32) -> Option<u64> {
+    let pe = RawPe::new(bytes)?;
+    pe.offset_from_rva(u64::from(rva))
+}
+
 fn pe_checksum_hex(value: u32) -> String {
     format!("{value:#010x}")
 }
@@ -1821,6 +2090,7 @@ fn analyze_pe_bytes_internal(bytes: &[u8]) -> Option<PeTriageAnalysis> {
     let delay_imports = summarize_delay_imports(&pe, &mut diagnostics);
     let security_directory = summarize_security_directory(&pe);
     let resources = summarize_resources(&pe, &mut diagnostics);
+    let debug = parse_debug_directory(&pe, &mut diagnostics);
     let overlay = build_overlay(&pe, security_directory.as_ref());
     let anomalies = collect_anomalies(&pe, &mut diagnostics);
     let full_file = shannon_entropy(bytes);
@@ -1839,6 +2109,7 @@ fn analyze_pe_bytes_internal(bytes: &[u8]) -> Option<PeTriageAnalysis> {
         delay_imports,
         security_directory,
         resources,
+        debug,
         diagnostics,
     };
 

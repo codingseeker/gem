@@ -412,17 +412,17 @@ fn adapt_capa_report(bytes: &[u8], options: &AdapterOptions) -> Result<EvidenceB
         }
         for rule_match in matches {
             let pair = array(rule_match, "capa match pair")?;
-            if pair.len() != 2 {
+            let [address, matched] = pair.as_slice() else {
                 return Err(GemError::InvalidEvidence(format!(
                     "{rule_context} match entries must be [address, match] pairs"
                 )));
-            }
-            let location = capa_location(&pair[0])?;
+            };
+            let location = capa_location(address)?;
             observations.push(capa_observation(
                 options,
                 &evidence,
                 Some(location),
-                Some(pair[1].clone()),
+                Some(matched.clone()),
             ));
             index += 1;
         }

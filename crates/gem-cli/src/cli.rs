@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use gem_core::{
     Confidence, DEFAULT_MAX_ARCHIVE_DEPTH, DEFAULT_MAX_COMPRESSION_RATIO, DEFAULT_MAX_ENTRIES,
-    DEFAULT_MAX_ENTRY_SIZE, DEFAULT_MAX_FILE_SIZE, DEFAULT_MAX_STRING_LENGTH, DEFAULT_MAX_STRINGS,
-    DEFAULT_MAX_TOTAL_UNCOMPRESSED, DEFAULT_MIN_STRING_LENGTH, FeatureKind, ObservationType,
-    VerificationStatus,
+    DEFAULT_MAX_ENTRY_SIZE, DEFAULT_MAX_FILE_SIZE, DEFAULT_MAX_IOCS, DEFAULT_MAX_STRING_LENGTH,
+    DEFAULT_MAX_STRINGS, DEFAULT_MAX_TOTAL_UNCOMPRESSED, DEFAULT_MIN_STRING_LENGTH,
+    DEFAULT_TLSH_MAX_DISTANCE, FeatureKind, ObservationType, VerificationStatus,
 };
 use gem_store::{DEFAULT_MAX_EVIDENCE_FILE_SIZE, FeatureMatchMode, ValueMatchMode};
 
@@ -35,6 +35,14 @@ pub(crate) enum Command {
     Strings(StringsArgs),
     /// Compute a file's SHA-256, streaming without loading the whole file.
     Hash(HashArgs),
+    /// Produce a one-command analyst dossier for one binary.
+    Triage(TriageArgs),
+    /// Render a deterministic Markdown dossier for one stored sample.
+    Report(ReportArgs),
+    /// Generate draft YARA rules from stored sample evidence.
+    Yara(YaraArgs),
+    /// Extract and categorize candidate IOCs from strings.
+    Iocs(IocsArgs),
     /// Register, list, show, and verify stored samples.
     Sample(SampleArgs),
     /// Ingest, inspect, query, and export evidence and provenance.
@@ -176,6 +184,111 @@ pub(crate) struct HashArgs {
     /// Emit the digest as JSON.
     #[arg(long)]
     pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct TriageArgs {
+    /// Path to the file to triage.
+    pub(crate) path: PathBuf,
+
+    /// Import the sample into CAS and persist native inspection evidence first.
+    #[arg(long)]
+    pub(crate) store: bool,
+
+    /// Directory for the registry database and stored samples.
+    #[arg(long)]
+    pub(crate) data_dir: Option<PathBuf>,
+
+    /// Emit the dossier as deterministic JSON.
+    #[arg(long)]
+    pub(crate) json: bool,
+
+    /// Refuse files larger than this many bytes.
+    #[arg(long, default_value_t = DEFAULT_MAX_FILE_SIZE)]
+    pub(crate) max_file_size: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ReportFormatArg {
+    Md,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct ReportArgs {
+    /// Stored sample SHA-256 to report on.
+    pub(crate) sha256: String,
+
+    /// Report format.
+    #[arg(long, value_enum, default_value_t = ReportFormatArg::Md)]
+    pub(crate) format: ReportFormatArg,
+
+    /// Write the report to a file instead of stdout.
+    #[arg(long)]
+    pub(crate) output: Option<PathBuf>,
+
+    /// Directory for the registry database and stored samples.
+    #[arg(long)]
+    pub(crate) data_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct YaraArgs {
+    /// Directory for the registry database and stored samples.
+    #[arg(long, global = true)]
+    pub(crate) data_dir: Option<PathBuf>,
+
+    #[command(subcommand)]
+    pub(crate) action: YaraCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum YaraCommand {
+    /// Generate a clearly labeled unvalidated draft rule.
+    Draft(YaraDraftArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct YaraDraftArgs {
+    /// Stored sample SHA-256 used as the draft pivot.
+    pub(crate) sha256: String,
+
+    /// Also record local cluster sibling counts using this pivot.
+    #[arg(long, value_enum)]
+    pub(crate) cluster_by: Option<YaraClusterByArg>,
+
+    /// Rule identifier (defaults to a deterministic SHA-256-derived name).
+    #[arg(long)]
+    pub(crate) rule_name: Option<String>,
+
+    /// Write the draft to a file instead of stdout.
+    #[arg(long)]
+    pub(crate) output: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum YaraClusterByArg {
+    Imphash,
+    #[value(name = "rich_hash", alias = "rich-hash")]
+    RichHash,
+    Tlsh,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct IocsArgs {
+    /// Path to the file to scan.
+    pub(crate) path: PathBuf,
+
+    /// Emit extracted candidate IOCs as JSON.
+    #[arg(long)]
+    pub(crate) json: bool,
+
+    /// Maximum number of unique IOC entries retained.
+    #[arg(long, default_value_t = DEFAULT_MAX_IOCS)]
+    pub(crate) max_iocs: usize,
+
+    /// Refuse files larger than this many bytes.
+    #[arg(long, default_value_t = DEFAULT_MAX_FILE_SIZE)]
+    pub(crate) max_file_size: u64,
 }
 
 #[derive(Debug, Args)]
@@ -577,8 +690,10 @@ pub(crate) enum CorpusCommand {
     Import(CorpusImportArgs),
     /// Summarize stored corpus provenance.
     Stats(CorpusStatsArgs),
-    /// Cluster corpus samples by exact PE pivots.
+    /// Cluster corpus samples by exact PE pivots and TLSH.
     Cluster(CorpusClusterArgs),
+    /// Render a deterministic Markdown overview of stored corpus evidence.
+    Report(CorpusReportArgs),
     /// Show stored provenance for one sample SHA-256.
     Provenance(CorpusProvenanceArgs),
 }
@@ -677,6 +792,9 @@ pub(crate) struct CorpusClusterArgs {
     #[arg(long, default_value_t = 2)]
     pub(crate) min_size: usize,
 
+    #[arg(long, default_value_t = DEFAULT_TLSH_MAX_DISTANCE)]
+    pub(crate) max_distance: u32,
+
     #[arg(long)]
     pub(crate) source: Option<String>,
 
@@ -700,7 +818,23 @@ pub(crate) enum CorpusByArg {
     ResourceSha256,
     #[value(name = "normalized_imports", alias = "normalized-imports")]
     NormalizedImports,
+    Tlsh,
     All,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CorpusReportArgs {
+    /// Restrict the report to one corpus collection label.
+    #[arg(long)]
+    pub(crate) collection: Option<String>,
+
+    /// Report format.
+    #[arg(long, value_enum, default_value_t = ReportFormatArg::Md)]
+    pub(crate) format: ReportFormatArg,
+
+    /// Write the report to a file instead of stdout.
+    #[arg(long)]
+    pub(crate) output: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

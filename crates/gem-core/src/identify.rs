@@ -31,16 +31,17 @@ pub fn identify(bytes: &[u8]) -> Identification {
     }
 
     if bytes.len() >= PE_POINTER_OFFSET + 4 && bytes.starts_with(MZ_MAGIC) {
-        let pe_pointer = u32::from_le_bytes([
-            bytes[PE_POINTER_OFFSET],
-            bytes[PE_POINTER_OFFSET + 1],
-            bytes[PE_POINTER_OFFSET + 2],
-            bytes[PE_POINTER_OFFSET + 3],
-        ]) as usize;
+        let pointer_bytes = bytes
+            .get(PE_POINTER_OFFSET..PE_POINTER_OFFSET + 4)
+            .and_then(|slice| <[u8; 4]>::try_from(slice).ok());
+        let pe_pointer =
+            pointer_bytes.map_or(usize::MAX, |value| u32::from_le_bytes(value) as usize);
 
         let signature_end = pe_pointer.checked_add(PE_SIGNATURE.len());
         if signature_end.is_some_and(|end| end <= bytes.len())
-            && bytes[pe_pointer..pe_pointer + 4] == *PE_SIGNATURE
+            && bytes
+                .get(pe_pointer..pe_pointer.saturating_add(4))
+                .is_some_and(|signature| signature == PE_SIGNATURE)
         {
             return Identification::new(FileFormat::Pe, None);
         }
@@ -62,6 +63,12 @@ pub fn identify(bytes: &[u8]) -> Identification {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::unwrap_used
+    )]
     use super::*;
 
     #[test]

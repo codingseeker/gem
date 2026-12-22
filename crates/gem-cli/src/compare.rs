@@ -1,5 +1,4 @@
 use std::error::Error;
-use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
@@ -234,32 +233,8 @@ pub(crate) fn write_json_report_file<T: Serialize>(
     path: &Path,
     value: &T,
 ) -> Result<(), Box<dyn Error>> {
-    if let Ok(meta) = fs::symlink_metadata(path) {
-        if meta.file_type().is_symlink() {
-            return Err(
-                format!("refusing to write through symbolic link {}", path.display()).into(),
-            );
-        }
-        if meta.is_dir() {
-            return Err(format!("output path {} is a directory", path.display()).into());
-        }
-    }
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        if let Ok(meta) = fs::symlink_metadata(parent)
-            && meta.file_type().is_symlink()
-        {
-            return Err(
-                format!("refusing to write under symbolic link {}", parent.display()).into(),
-            );
-        }
-        if !parent.exists() {
-            return Err(format!("parent directory {} does not exist", parent.display()).into());
-        }
-    }
     let bytes = serde_json::to_vec_pretty(value)?;
-    fs::write(path, [bytes.as_slice(), b"\n"].concat())?;
+    crate::output::write_report_file(path, &[bytes.as_slice(), b"\n"].concat())?;
     Ok(())
 }
 

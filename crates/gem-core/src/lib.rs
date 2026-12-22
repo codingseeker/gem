@@ -16,7 +16,9 @@ pub mod evidence;
 pub mod function_compare;
 pub mod hash;
 pub mod identify;
+pub mod indicators;
 pub mod inspect;
+pub mod iocs;
 pub mod model;
 pub mod normalize;
 pub mod pe;
@@ -25,6 +27,7 @@ mod pe_ordinals;
 pub mod pe_triage;
 pub mod runtime;
 pub mod strings;
+pub mod tlsh;
 pub mod vxug;
 
 pub use adapters::{ADAPTER_SCHEMA_VERSION, AdapterKind, AdapterOptions, adapt_tool_report};
@@ -58,7 +61,12 @@ pub use function_compare::{
 };
 pub use hash::{sha256_file, sha256_hex, sha256_reader};
 pub use identify::{Identification, identify};
+pub use indicators::{Indicator, detect_indicators};
 pub use inspect::{inspect_bytes, inspect_file};
+pub use iocs::{
+    DEFAULT_MAX_IOCS, IOC_SCHEMA_VERSION, IocEntry, IocReport, extract_iocs,
+    extract_iocs_from_strings,
+};
 pub use model::*;
 pub use normalize::{
     FeatureKind, NormalizedFeature, normalize_import, normalize_library, normalize_observation,
@@ -68,7 +76,8 @@ pub use pe_layout::{
     PE_LAYOUT_METHOD, PE_LAYOUT_SCHEMA_VERSION, PeLayoutAuditReport, audit_pe_layout,
 };
 pub use pe_triage::{
-    PeAnomaly, PeCertificateEntry, PeDelayImportDescriptor, PeDelayImportSymbol, PeDelayImports,
+    MAX_DEBUG_ENTRIES, MAX_PDB_PATH_BYTES, PeAnomaly, PeCertificateEntry, PeCodeView,
+    PeDebugDirectory, PeDebugEntry, PeDelayImportDescriptor, PeDelayImportSymbol, PeDelayImports,
     PeEntropy, PeOverlay, PeResourceLeaf, PeResourcePathElement, PeResourceSummary, PeRichEntry,
     PeRichHeader, PeSectionEntropy, PeSecurityDirectory, PeTlsCallbacks, PeTriage,
     PeTriageDiagnostic, triage_pe, triage_pe_bytes,
@@ -78,6 +87,10 @@ pub use runtime::{
     RuntimeImportOptions, adapt_gdb_report, correlate_runtime_evidence,
 };
 pub use strings::{StringScanOptions, extract_strings};
+pub use tlsh::{
+    DEFAULT_TLSH_MAX_DISTANCE, ParsedTlsh, TLSH_MIN_DATA_LENGTH, TlshError, parse_tlsh,
+    tlsh_distance, tlsh_hash,
+};
 pub use vxug::{
     ArchiveChainEntry, CompanionReport, CorpusProvenance, VXUG_ORIGIN, VXUG_SOURCE,
     VXUG_SOURCE_URL, VXUG_VERIFICATION_STATUS, VxugLocation, classify_vxug_path,

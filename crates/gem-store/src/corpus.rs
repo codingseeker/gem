@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gem_core::{
     ArchiveChainEntry, CompanionReport, CorpusProvenance, PePivots, VXUG_ORIGIN,
-    VXUG_VERIFICATION_STATUS, compute_pe_pivots,
+    VXUG_VERIFICATION_STATUS, compute_pe_pivots, tlsh_distance, tlsh_hash,
 };
 use rusqlite::{Row, params};
 
@@ -12,7 +12,8 @@ use crate::error::StoreError;
 use crate::model::{
     CORPUS_SCHEMA_VERSION, ClusterProvenanceRef, ClusterSample, CorpusCluster, CorpusClusterQuery,
     CorpusClusterReport, CorpusCollectionStats, CorpusLead, CorpusPivotKind, CorpusSampleRecord,
-    CorpusStats, ProvenanceLinkOutcome, StoredCorpusProvenance,
+    CorpusStats, CorpusTlshCluster, CorpusTlshLabel, ProvenanceLinkOutcome, StoredCorpusProvenance,
+    TlshNeighbor, TlshPairwiseDistance,
 };
 use crate::paths::validate_sha256;
 use crate::registry::{Registry, now_unix};
@@ -278,6 +279,69 @@ impl Registry {
         })
     }
 
+    /// Find stored samples whose full-file TLSH digest is within
+    /// `max_distance` of `current_tlsh`, excluding `sample_sha256` itself.
+    ///
+    /// Uses persisted `file.tlsh` observations when present and falls back to
+    /// hashing verified stored bytes. Results are ordered by distance then
+    /// SHA-256 for deterministic output.
+    pub fn tlsh_neighbors(
+        &self,
+        sample_sha256: &str,
+        current_tlsh: &str,
+        max_distance: u32,
+    ) -> Result<Vec<TlshNeighbor>, StoreError> {
+        validate_sha256(sample_sha256)?;
+        let mut neighbors = Vec::new();
+        for sample in self.list()? {
+            if sample.sha256 == sample_sha256 {
+                continue;
+            }
+            let observations = self.observations_by_sample(&sample.sha256, &Default::default())?;
+            let stored_tlsh = observations
+                .iter()
+                .find(|entry| entry.observation.custom_type.as_deref() == Some("file.tlsh"))
+                .and_then(|entry| {
+                    entry
+                        .observation
+                        .normalized_value
+                        .clone()
+                        .or_else(|| Some(entry.observation.value.clone()))
+                });
+            let stored_tlsh = match stored_tlsh {
+                Some(value) => value,
+                None => {
+                    let bytes = match self
+                        .read_sample_bytes(&sample.sha256, gem_core::DEFAULT_MAX_FILE_SIZE)
+                    {
+                        Ok(bytes) => bytes,
+                        Err(_) => continue,
+                    };
+                    match tlsh_hash(&bytes) {
+                        Ok(digest) => digest,
+                        Err(_) => continue,
+                    }
+                }
+            };
+            let Ok(distance) = tlsh_distance(current_tlsh, &stored_tlsh) else {
+                continue;
+            };
+            if distance <= max_distance {
+                neighbors.push(TlshNeighbor {
+                    sha256: sample.sha256,
+                    distance,
+                    tlsh: stored_tlsh,
+                });
+            }
+        }
+        neighbors.sort_by(|left, right| {
+            left.distance
+                .cmp(&right.distance)
+                .then_with(|| left.sha256.cmp(&right.sha256))
+        });
+        Ok(neighbors)
+    }
+
     /// Build deterministic exact-pivot clusters and investigative overlap leads.
     pub fn cluster_corpus(
         &self,
@@ -298,7 +362,9 @@ impl Registry {
             selected
         };
 
-        let records = self.corpus_samples(query.source.as_deref(), query.collection.as_deref())?;
+        let mut records =
+            self.corpus_samples(query.source.as_deref(), query.collection.as_deref())?;
+        records.sort_by(|left, right| left.sample.sha256.cmp(&right.sample.sha256));
         let mut cluster_samples = Vec::with_capacity(records.len());
         let mut pivot_map: BTreeMap<(usize, String), BTreeSet<usize>> = BTreeMap::new();
 
@@ -310,6 +376,7 @@ impl Registry {
             } else {
                 PePivots::default()
             };
+            let file_tlsh = tlsh_hash(&bytes).ok();
             let provenance: Vec<ClusterProvenanceRef> = record
                 .provenance
                 .iter()
@@ -340,9 +407,13 @@ impl Registry {
                 folder_labels,
                 companion_reports,
                 evidence,
+                file_tlsh,
             };
             let sample_index = cluster_samples.len();
             for (pivot_index, pivot_kind) in pivots.iter().enumerate() {
+                if *pivot_kind == CorpusPivotKind::Tlsh {
+                    continue;
+                }
                 for value in pivot_values(*pivot_kind, &sample.evidence) {
                     pivot_map
                         .entry((pivot_index, value))
@@ -394,6 +465,12 @@ impl Registry {
             });
         }
 
+        let tlsh_clusters = if pivots.contains(&CorpusPivotKind::Tlsh) {
+            build_tlsh_clusters(&cluster_samples, query)
+        } else {
+            Vec::new()
+        };
+
         let mut cross_label_collisions = Vec::new();
         for cluster in &clusters {
             if !cluster.cross_label_collision && !cluster.cross_collection_overlap {
@@ -410,6 +487,26 @@ impl Registry {
                     .iter()
                     .map(|sample| sample.sha256.clone())
                     .collect(),
+                collections: cluster.collections.clone(),
+                folder_labels: cluster.folder_labels.clone(),
+                companion_reports: cluster.companion_reports.clone(),
+                lead: true,
+                gaps: cluster.gaps.clone(),
+                non_conclusions: general_non_conclusions(),
+            });
+        }
+
+        for cluster in &tlsh_clusters {
+            if !cluster.cross_label_collision && !cluster.cross_collection_overlap {
+                continue;
+            }
+            cross_label_collisions.push(CorpusLead {
+                kind: "cross_label_tlsh_cluster".to_string(),
+                pivot: Some("tlsh".to_string()),
+                value: cluster.sample_sha256s.first().cloned(),
+                sha256: None,
+                evidence_count: cluster.evidence_count,
+                sample_sha256s: cluster.sample_sha256s.clone(),
                 collections: cluster.collections.clone(),
                 folder_labels: cluster.folder_labels.clone(),
                 companion_reports: cluster.companion_reports.clone(),
@@ -460,9 +557,11 @@ impl Registry {
                 .map(|pivot| pivot.as_str().to_string())
                 .collect(),
             min_size: query.min_size,
+            max_tlsh_distance: query.max_tlsh_distance,
             source_filter: query.source.clone(),
             collection_filter: query.collection.clone(),
             clusters,
+            tlsh_clusters,
             cross_label_collisions,
             identical_sha_overlaps,
             non_conclusions: general_non_conclusions(),
@@ -585,6 +684,7 @@ fn pivot_values(kind: CorpusPivotKind, pivots: &PePivots) -> Vec<String> {
         CorpusPivotKind::OverlaySha256 => pivots.overlay_sha256.iter().cloned().collect(),
         CorpusPivotKind::ResourceSha256 => pivots.resource_sha256.iter().cloned().collect(),
         CorpusPivotKind::NormalizedImports => pivots.normalized_imports.clone(),
+        CorpusPivotKind::Tlsh => Vec::new(),
     }
 }
 
@@ -640,8 +740,220 @@ fn pivot_gaps(kind: CorpusPivotKind) -> Vec<String> {
             "Shared normalized imports can reflect common libraries or toolchains and are weak leads."
                 .to_string(),
         ),
+        CorpusPivotKind::Tlsh => gaps.push(
+            "TLSH similarity is a fuzzy structural lead and does not establish code identity, authorship, or maliciousness."
+                .to_string(),
+        ),
     }
     gaps
+}
+
+fn build_tlsh_clusters(
+    samples: &[ClusterSample],
+    query: &CorpusClusterQuery,
+) -> Vec<CorpusTlshCluster> {
+    let count = samples.len();
+    let mut parent: Vec<usize> = (0..count).collect();
+    for left in 0..count {
+        let Some(left_sample) = samples.get(left) else {
+            continue;
+        };
+        let Some(left_tlsh) = left_sample.file_tlsh.as_deref() else {
+            continue;
+        };
+        for right in left.saturating_add(1)..count {
+            let Some(right_sample) = samples.get(right) else {
+                continue;
+            };
+            let Some(right_tlsh) = right_sample.file_tlsh.as_deref() else {
+                continue;
+            };
+            let Ok(distance) = tlsh_distance(left_tlsh, right_tlsh) else {
+                continue;
+            };
+            if distance <= query.max_tlsh_distance {
+                union(&mut parent, left, right);
+            }
+        }
+    }
+
+    let mut components: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for index in 0..count {
+        let has_tlsh = samples
+            .get(index)
+            .and_then(|sample| sample.file_tlsh.as_ref())
+            .is_some();
+        if !has_tlsh {
+            continue;
+        }
+        let root = find(&mut parent, index);
+        components.entry(root).or_default().push(index);
+    }
+
+    let mut ordered_components: Vec<Vec<usize>> = components
+        .into_values()
+        .filter(|component| component.len() >= query.min_size)
+        .collect();
+    ordered_components.sort_by(|left, right| {
+        let left_sha = left
+            .first()
+            .and_then(|index| samples.get(*index))
+            .map(|sample| sample.sha256.as_str());
+        let right_sha = right
+            .first()
+            .and_then(|index| samples.get(*index))
+            .map(|sample| sample.sha256.as_str());
+        left_sha.cmp(&right_sha)
+    });
+
+    let mut clusters = Vec::new();
+    for component_indices in ordered_components {
+        let mut component_samples: Vec<ClusterSample> = component_indices
+            .iter()
+            .filter_map(|index| samples.get(*index).cloned())
+            .collect();
+        component_samples.sort_by(|left, right| left.sha256.cmp(&right.sha256));
+        let sample_sha256s: Vec<String> = component_samples
+            .iter()
+            .map(|sample| sample.sha256.clone())
+            .collect();
+
+        let mut pairwise_distances = Vec::new();
+        let mut min_distance = u32::MAX;
+        let mut max_distance = 0_u32;
+        for left in 0..component_samples.len() {
+            let Some(left_sample) = component_samples.get(left) else {
+                continue;
+            };
+            let Some(left_tlsh) = left_sample.file_tlsh.as_deref() else {
+                continue;
+            };
+            for right in left.saturating_add(1)..component_samples.len() {
+                let Some(right_sample) = component_samples.get(right) else {
+                    continue;
+                };
+                let Some(right_tlsh) = right_sample.file_tlsh.as_deref() else {
+                    continue;
+                };
+                let Ok(distance) = tlsh_distance(left_tlsh, right_tlsh) else {
+                    continue;
+                };
+                min_distance = min_distance.min(distance);
+                max_distance = max_distance.max(distance);
+                pairwise_distances.push(TlshPairwiseDistance {
+                    sample_sha256_a: left_sample.sha256.clone(),
+                    sample_sha256_b: right_sample.sha256.clone(),
+                    distance,
+                });
+            }
+        }
+        if min_distance == u32::MAX {
+            min_distance = 0;
+        }
+        pairwise_distances.sort_by(|left, right| {
+            left.sample_sha256_a
+                .cmp(&right.sample_sha256_a)
+                .then_with(|| left.sample_sha256_b.cmp(&right.sample_sha256_b))
+        });
+
+        let collections = sorted_unique(
+            component_samples
+                .iter()
+                .flat_map(|sample| sample.collections.iter()),
+        );
+        let folder_labels = sorted_unique(
+            component_samples
+                .iter()
+                .flat_map(|sample| sample.folder_labels.iter()),
+        );
+        let companion_reports = merge_companion_reports(
+            component_samples
+                .iter()
+                .flat_map(|sample| sample.companion_reports.iter()),
+        );
+        let mut label_map: BTreeMap<(String, String, String), CorpusTlshLabel> = BTreeMap::new();
+        for sample in &component_samples {
+            for provenance in &sample.provenance {
+                let key = (
+                    provenance.collection.clone(),
+                    provenance.folder_label.clone(),
+                    provenance.verification_status.clone(),
+                );
+                label_map.entry(key).or_insert_with(|| CorpusTlshLabel {
+                    collection: provenance.collection.clone(),
+                    folder_label: provenance.folder_label.clone(),
+                    verification_status: provenance.verification_status.clone(),
+                });
+            }
+        }
+        let unverified_external_labels: Vec<CorpusTlshLabel> = label_map.into_values().collect();
+        let mut gaps = vec![
+            "TLSH similarity is a fuzzy structural lead only; it does not establish code identity, authorship, maliciousness, or common origin."
+                .to_string(),
+            "Connected components chain pairwise edges at or below the distance threshold; the farthest pair in a component may exceed the threshold."
+                .to_string(),
+            "Provenance labels are local, unverified external labels and are not attribution."
+                .to_string(),
+        ];
+        if query.min_size < 2 {
+            gaps.push(
+                "Singleton components are not similarity evidence and only reflect that no other stored sample fell within the threshold."
+                    .to_string(),
+            );
+        }
+        clusters.push(CorpusTlshCluster {
+            pivot: "tlsh".to_string(),
+            evidence_count: component_samples.len() as u64,
+            sample_sha256s,
+            samples: component_samples,
+            pairwise_distances,
+            min_distance,
+            max_distance,
+            max_distance_threshold: query.max_tlsh_distance,
+            cross_label_collision: folder_labels.len() > 1,
+            cross_collection_overlap: collections.len() > 1,
+            collections,
+            folder_labels,
+            unverified_external_labels,
+            companion_reports,
+            lead: true,
+            gaps,
+            non_conclusions: general_non_conclusions(),
+        });
+    }
+    clusters
+}
+
+fn find(parent: &mut [usize], index: usize) -> usize {
+    let Some(mut current) = parent.get(index).copied() else {
+        return index;
+    };
+    while let Some(&next) = parent.get(current)
+        && next != current
+    {
+        let grandparent = parent.get(next).copied().unwrap_or(next);
+        if let Some(slot) = parent.get_mut(current) {
+            *slot = grandparent;
+        }
+        current = grandparent;
+    }
+    current
+}
+
+fn union(parent: &mut [usize], left: usize, right: usize) {
+    let left_root = find(parent, left);
+    let right_root = find(parent, right);
+    if left_root == right_root {
+        return;
+    }
+    let (low, high) = if left_root < right_root {
+        (left_root, right_root)
+    } else {
+        (right_root, left_root)
+    };
+    if let Some(slot) = parent.get_mut(high) {
+        *slot = low;
+    }
 }
 
 fn general_non_conclusions() -> Vec<String> {

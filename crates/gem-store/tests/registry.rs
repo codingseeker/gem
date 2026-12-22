@@ -1,3 +1,9 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -375,5 +381,5 @@ fn rejects_symlinked_samples_directory_during_verify() {
 #[test]
 fn registry_schema_constant_is_stable() {
     assert_eq!(REGISTRY_SCHEMA_VERSION, 1);
-    assert_eq!(DB_SCHEMA_VERSION, 3);
+    assert_eq!(DB_SCHEMA_VERSION, 4);
 }

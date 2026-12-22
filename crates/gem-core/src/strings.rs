@@ -66,18 +66,21 @@ pub fn extract_strings(
     let full = |entries: &Vec<ExtractedString>| entries.len() >= options.max_count;
 
     if options.scan_ascii {
-        let mut index = 0;
+        let mut index = 0_usize;
         while index < bytes.len() {
-            if !is_ascii_printable(bytes[index]) {
-                index += 1;
+            let Some(byte) = bytes.get(index).copied() else {
+                break;
+            };
+            if !is_ascii_printable(byte) {
+                index = index.saturating_add(1);
                 continue;
             }
 
             let start = index;
-            while index < bytes.len() && is_ascii_printable(bytes[index]) {
-                index += 1;
+            while bytes.get(index).copied().is_some_and(is_ascii_printable) {
+                index = index.saturating_add(1);
             }
-            let run_length = index - start;
+            let run_length = index.saturating_sub(start);
             if run_length < options.min_length {
                 continue;
             }
@@ -88,37 +91,40 @@ pub fn extract_strings(
             }
 
             let kept = run_length.min(options.max_length);
+            let value_bytes = bytes.get(start..start.saturating_add(kept)).unwrap_or(&[]);
             entries.push(ExtractedString {
                 offset: start as u64,
                 encoding: StringEncoding::Ascii,
                 byte_length: run_length as u64,
                 truncated: run_length > kept,
-                value: String::from_utf8_lossy(&bytes[start..start + kept]).into_owned(),
+                value: String::from_utf8_lossy(value_bytes).into_owned(),
             });
         }
     }
 
     if options.scan_utf16le && !truncated {
-        let mut index = 0;
-        while index + 1 < bytes.len() {
-            if !is_ascii_printable(bytes[index]) || bytes[index + 1] != 0 {
-                index += 1;
+        let mut index = 0_usize;
+        while index.saturating_add(1) < bytes.len() {
+            let first = bytes.get(index).copied();
+            let second = bytes.get(index.saturating_add(1)).copied();
+            if !(first.is_some_and(is_ascii_printable) && second == Some(0)) {
+                index = index.saturating_add(1);
                 continue;
             }
 
             let start = index;
-            let mut characters = 0;
-            while index + 1 < bytes.len()
-                && is_ascii_printable(bytes[index])
-                && bytes[index + 1] == 0
+            let mut characters = 0_usize;
+            while index.saturating_add(1) < bytes.len()
+                && bytes.get(index).copied().is_some_and(is_ascii_printable)
+                && bytes.get(index.saturating_add(1)).copied() == Some(0)
             {
-                characters += 1;
-                index += 2;
+                characters = characters.saturating_add(1);
+                index = index.saturating_add(2);
             }
 
             if characters < options.min_length {
                 // Advance one byte so that odd-aligned runs are still found.
-                index = start + 1;
+                index = start.saturating_add(1);
                 continue;
             }
 
@@ -128,9 +134,13 @@ pub fn extract_strings(
             }
 
             let kept = characters.min(options.max_length);
-            let value: String = bytes[start..start + kept * 2]
+            let value_bytes = bytes
+                .get(start..start.saturating_add(kept.saturating_mul(2)))
+                .unwrap_or(&[]);
+            let value: String = value_bytes
                 .chunks_exact(2)
-                .map(|pair| char::from(pair[0]))
+                .filter_map(|pair| pair.first().copied())
+                .map(char::from)
                 .collect();
 
             entries.push(ExtractedString {
@@ -174,6 +184,12 @@ fn is_ascii_printable(byte: u8) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::unwrap_used
+    )]
     use super::*;
 
     fn options() -> StringScanOptions {

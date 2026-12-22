@@ -8,8 +8,11 @@ mod evidence;
 mod native;
 mod output;
 mod query;
+mod report;
 mod runtime;
 mod sample;
+mod triage;
+mod yara;
 
 use std::error::Error;
 use std::io::{self, Write};
@@ -85,6 +88,10 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
             }
             ExitCode::SUCCESS
         }
+        Command::Triage(args) => triage::run_triage(args, &mut out)?,
+        Command::Report(args) => report::run(args, &mut out)?,
+        Command::Yara(args) => yara::run(args, &mut out)?,
+        Command::Iocs(args) => triage::run_iocs(args, &mut out)?,
         Command::Hash(args) => {
             let digest = sha256_file(&args.path)?;
             if args.json {

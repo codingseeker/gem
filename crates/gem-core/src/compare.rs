@@ -1127,6 +1127,12 @@ fn build_non_conclusions(
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::unwrap_used
+    )]
     use super::*;
     use crate::{InspectionOptions, inspect_bytes};
 

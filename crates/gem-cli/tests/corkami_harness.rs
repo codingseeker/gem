@@ -1,3 +1,9 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 //! Opt-in harness for a local Corkami PE corpus.
 //!
 //! This test is ignored by default because it requires an externally obtained

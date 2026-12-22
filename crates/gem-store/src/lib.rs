@@ -18,13 +18,14 @@ pub use error::StoreError;
 pub use model::{
     CORPUS_SCHEMA_VERSION, ClusterProvenanceRef, ClusterSample, ConfidenceCount, CorpusCluster,
     CorpusClusterQuery, CorpusClusterReport, CorpusCollectionStats, CorpusLead, CorpusPivotKind,
-    CorpusSampleRecord, CorpusStats, DEFAULT_MAX_EVIDENCE_FILE_SIZE, EvidenceImportOutcome,
-    EvidenceVerificationSummary, ExportedAnalysis, FeatureMatchMode, FeatureSampleMatch,
-    FeatureSearchQuery, FeatureSearchReport, ImportOutcome, ImportStatus, ObservationFilter,
-    ObservationSearchHit, ObservationSearchQuery, ProvenanceLinkOutcome, REGISTRY_SCHEMA_VERSION,
-    SampleRecord, SharedSamplePeer, SharedWithSampleReport, StatusCount, StoredAnalysis,
-    StoredArtifact, StoredCorpusProvenance, StoredObservation, StoredRelationship, ValueMatchMode,
-    Verification,
+    CorpusSampleRecord, CorpusStats, CorpusTlshCluster, CorpusTlshLabel,
+    DEFAULT_MAX_EVIDENCE_FILE_SIZE, EvidenceImportOutcome, EvidenceVerificationSummary,
+    ExportedAnalysis, FeatureMatchMode, FeatureSampleMatch, FeatureSearchQuery,
+    FeatureSearchReport, ImportOutcome, ImportStatus, ObservationFilter, ObservationSearchHit,
+    ObservationSearchQuery, ProvenanceLinkOutcome, REGISTRY_SCHEMA_VERSION, SampleRecord,
+    SharedSamplePeer, SharedWithSampleReport, StatusCount, StoredAnalysis, StoredArtifact,
+    StoredCorpusProvenance, StoredObservation, StoredRelationship, TlshNeighbor,
+    TlshPairwiseDistance, ValueMatchMode, Verification,
 };
 pub use paths::{
     SAMPLES_DIR, is_lower_hex_sha256, resolve_storage_path, storage_relative_path,

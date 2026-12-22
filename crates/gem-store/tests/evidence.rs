@@ -1,3 +1,9 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -442,6 +448,106 @@ fn inspects_and_records_registered_sample_and_detects_tampering() {
         .inspect_and_record_sample(&pe.sha256, "gem-pe-native-2", &InspectionOptions::default())
         .expect_err("must refuse to inspect tampered sample");
     assert!(matches!(err, StoreError::Integrity { .. }));
+}
+
+#[test]
+fn native_inspection_persists_file_and_section_tlsh_observations() {
+    let (_directory, mut registry) = open();
+    let sample = registry
+        .import_file(&fixture("pe_tlsh_similar_a.exe"), &options())
+        .expect("import tlsh fixture")
+        .sample;
+    registry
+        .inspect_and_record_sample(
+            &sample.sha256,
+            "gem-tlsh-native-1",
+            &InspectionOptions::default(),
+        )
+        .expect("inspect and record");
+
+    let observations = registry
+        .observations_by_sample(&sample.sha256, &ObservationFilter::default())
+        .expect("observations");
+    let file_tlsh = observations
+        .iter()
+        .find(|entry| entry.observation.custom_type.as_deref() == Some("file.tlsh"))
+        .expect("file.tlsh observation");
+    assert_eq!(
+        file_tlsh.observation.value,
+        "T196B14A39DC456BB4E0B90037B592E2E861845EA40EF45760EF6CBA72F58C6036C3F508"
+    );
+    assert_eq!(
+        file_tlsh.observation.normalized_value.as_deref(),
+        Some(file_tlsh.observation.value.as_str())
+    );
+    let section_tlsh = observations
+        .iter()
+        .find(|entry| entry.observation.custom_type.as_deref() == Some("section.tlsh"))
+        .expect("section.tlsh observation");
+    assert_eq!(
+        section_tlsh.observation.value,
+        "T1E4816C39DC456FA4E4B60027B591E2F960885EA50EB46774EF6CFA72F18C5136C2F108"
+    );
+    assert_eq!(
+        section_tlsh.observation.locations[0].section.as_deref(),
+        Some(".text")
+    );
+}
+
+#[test]
+fn migrates_v3_database_to_v4_preserving_data() {
+    let directory = TempDir::new("migrate-v3");
+    let (sample_sha, database) = {
+        let mut registry = Registry::open(directory.path()).expect("open registry");
+        let sample = registry
+            .import_file(&fixture("pe_x86_64.exe"), &options())
+            .expect("import")
+            .sample;
+        registry
+            .inspect_and_record_sample(
+                &sample.sha256,
+                "gem-v3-native",
+                &InspectionOptions::default(),
+            )
+            .expect("record evidence");
+        (
+            sample.sha256.clone(),
+            registry.root().join(DATABASE_FILENAME),
+        )
+    };
+    {
+        let connection = Connection::open(&database).expect("open raw database");
+        connection
+            .execute_batch(
+                "DROP INDEX idx_observations_sample_custom_type;
+                 DROP INDEX idx_observations_analysis_custom_type;
+                 PRAGMA user_version = 3;",
+            )
+            .expect("simulate v3 database");
+    }
+
+    let registry = Registry::open(directory.path()).expect("migrate v3 to v4");
+    assert!(registry.find(&sample_sha).expect("find").is_some());
+    assert!(
+        !registry
+            .observations_by_sample(&sample_sha, &ObservationFilter::default())
+            .expect("observations")
+            .is_empty()
+    );
+    let connection = Connection::open(&database).expect("reopen database");
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .expect("read user_version");
+    assert_eq!(version, DB_SCHEMA_VERSION);
+    let index_count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN \
+             ('idx_observations_sample_custom_type', 'idx_observations_analysis_custom_type')",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count indexes");
+    assert_eq!(index_count, 2);
 }
 
 #[test]

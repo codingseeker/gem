@@ -107,10 +107,10 @@ pub fn audit_pe_layout(bytes: &[u8], analysis_id: &str) -> Result<PeLayoutAuditR
             let string_table_size = usize::try_from(symbols_end)
                 .ok()
                 .and_then(|offset| bytes.get(offset..offset.saturating_add(4)))
-                .map(|length| {
-                    u64::from(u32::from_le_bytes([
-                        length[0], length[1], length[2], length[3],
-                    ]))
+                .and_then(|length| {
+                    <[u8; 4]>::try_from(length)
+                        .ok()
+                        .map(|value| u64::from(u32::from_le_bytes(value)))
                 })
                 .filter(|length| *length >= 4);
             let declared_end = match string_table_size {
@@ -186,12 +186,11 @@ pub fn audit_pe_layout(bytes: &[u8], analysis_id: &str) -> Result<PeLayoutAuditR
             .then_with(|| left.kind.cmp(&right.kind))
             .then_with(|| left.label.cmp(&right.label))
     });
-    for left_index in 0..claims.len() {
-        for right in claims.iter().skip(left_index + 1) {
-            if right.start >= claims[left_index].end {
+    for (left_index, left) in claims.iter().enumerate() {
+        for right in claims.iter().skip(left_index.saturating_add(1)) {
+            if right.start >= left.end {
                 break;
             }
-            let left = &claims[left_index];
             diagnostics.push(PeLayoutDiagnostic {
                 code: "claimed_ranges_overlap".to_string(),
                 detail: format!("{} overlaps {}", region_name(left), region_name(right)),

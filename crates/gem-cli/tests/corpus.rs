@@ -1,3 +1,9 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 use std::fs;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
@@ -564,6 +570,81 @@ fn imports_vxug_tree_with_provenance_dedupe_and_deterministic_clusters() {
             .expect("overlap labels")
             .len(),
         2
+    );
+
+    let tlsh_args = [
+        "corpus",
+        "--data-dir",
+        data_dir,
+        "cluster",
+        "--by",
+        "tlsh",
+        "--max-distance",
+        "30",
+        "--json",
+    ];
+    let first_tlsh = gem(&tlsh_args, &[]);
+    let second_tlsh = gem(&tlsh_args, &[]);
+    assert_eq!(first_tlsh.stdout, second_tlsh.stdout);
+    let tlsh_report = json_output(&first_tlsh);
+    assert_eq!(tlsh_report["by"], serde_json::json!(["tlsh"]));
+    assert_eq!(tlsh_report["max_tlsh_distance"], 30);
+    let tlsh_clusters = tlsh_report["tlsh_clusters"]
+        .as_array()
+        .expect("tlsh clusters");
+    assert_eq!(tlsh_clusters.len(), 1);
+    let tlsh_cluster = &tlsh_clusters[0];
+    assert_eq!(tlsh_cluster["pivot"], "tlsh");
+    assert_eq!(tlsh_cluster["evidence_count"], 2);
+    let tlsh_samples = tlsh_cluster["samples"].as_array().expect("tlsh samples");
+    assert_eq!(tlsh_samples.len(), 2);
+    assert!(tlsh_samples.iter().all(|sample| {
+        sample["file_tlsh"]
+            .as_str()
+            .is_some_and(|digest| digest.starts_with("T1"))
+    }));
+    let tlsh_pairs = tlsh_cluster["pairwise_distances"]
+        .as_array()
+        .expect("pairwise distances");
+    assert_eq!(tlsh_pairs.len(), 1);
+    let distance = tlsh_pairs[0]["distance"].as_u64().expect("distance");
+    assert!(distance <= 30);
+    assert_eq!(tlsh_cluster["min_distance"], distance);
+    assert_eq!(tlsh_cluster["max_distance"], distance);
+    assert_eq!(tlsh_cluster["max_distance_threshold"], 30);
+    let labels = tlsh_cluster["unverified_external_labels"]
+        .as_array()
+        .expect("unverified labels");
+    assert_eq!(labels.len(), 2);
+    assert!(
+        labels
+            .iter()
+            .all(|label| { label["verification_status"] == "unverified_external_label" })
+    );
+
+    let all_report = json_output(&gem(
+        &[
+            "corpus",
+            "--data-dir",
+            data_dir,
+            "cluster",
+            "--by",
+            "all",
+            "--json",
+        ],
+        &[],
+    ));
+    assert!(
+        all_report["by"]
+            .as_array()
+            .is_some_and(|pivots| pivots.iter().any(|value| value == "tlsh"))
+    );
+    assert_eq!(
+        all_report["tlsh_clusters"]
+            .as_array()
+            .expect("all tlsh clusters")
+            .len(),
+        1
     );
 
     let dry_root = temp.path().join("dry-data");
