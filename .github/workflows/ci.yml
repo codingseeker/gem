@@ -23,13 +23,20 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings -W clippy::unwrap_used -W clippy::expect_used -W clippy::panic -W clippy::indexing_slicing
 
       - name: Build fixtures
-        run: ./fixtures/build.sh
+        run: |
+          fixture_dir="$(mktemp -d)"
+          ./fixtures/build.sh "$fixture_dir"
+          rm -rf "$fixture_dir"
 
       - name: Run tests
         run: cargo test --workspace
 
       - name: Install pefile and verify PE parity
-        run: python3 -m pip install pefile && python3 tests/verify_pe_parity.py
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip pefile
+          cargo build -p gem-cli
+          .venv/bin/python tests/verify_pe_parity.py

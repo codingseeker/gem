@@ -197,7 +197,8 @@ fn sample_report_is_deterministic_and_covers_evidence_sections() {
         data_dir,
     ]);
     assert!(!missing.status.success());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("not found"));
+    let stderr = String::from_utf8_lossy(&missing.stderr);
+    assert!(stderr.contains("not registered"), "stderr: {stderr}");
 }
 
 #[test]
