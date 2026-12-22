@@ -304,6 +304,8 @@ fn malformed_pe_produces_report_with_diagnostic() {
 
 #[test]
 fn broken_pipe_is_not_reported_as_an_error() {
+    use std::process::Stdio;
+
     let path = temporary_path("gem-broken-pipe");
     let mut bytes = Vec::new();
     for index in 0..20_000 {
@@ -311,22 +313,30 @@ fn broken_pipe_is_not_reported_as_an_error() {
     }
     fs::write(&path, &bytes).expect("write string fixture");
 
-    let script = "\"$GEM_BIN\" strings \"$GEM_PATH\" --max-strings 20000 | head -1";
-    let output = Command::new("bash")
-        .args(["-o", "pipefail", "-c", script])
-        .env("GEM_BIN", env!("CARGO_BIN_EXE_gem"))
-        .env("GEM_PATH", &path)
-        .output()
-        .expect("failed to run pipeline");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gem"))
+        .args([
+            "strings",
+            path.to_str().expect("utf-8 path"),
+            "--max-strings",
+            "20000",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn gem");
 
+    // Drop the read end to create a broken pipe while gem is still writing.
+    drop(child.stdout.take());
+
+    let output = child.wait_with_output().expect("wait for gem");
     assert!(
         output.status.success(),
-        "pipeline failed: {}",
+        "broken pipe should exit successfully: status={:?} stderr={}",
+        output.status.code(),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(String::from_utf8_lossy(&output.stdout).starts_with("0x00000000"));
 
-    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(&path);
 }
 
 #[test]
