@@ -1,0 +1,136 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive_ext: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive_ext: zip
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Test workspace
+        run: cargo test --workspace --target ${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release -p gem-cli --target ${{ matrix.target }}
+
+      - name: Smoke check binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="target/${{ matrix.target }}/release/gem"
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then bin="${bin}.exe"; fi
+          "$bin" --version
+          "$bin" inspect --json fixtures/binaries/pe_x86_64.exe > gem-smoke.json
+          rm -f gem-smoke.json
+
+      - name: Package archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME:-dry-run}"
+          name="gem-${version}-${{ matrix.target }}"
+          repo_root="$(pwd)"
+          staging="$(mktemp -d)"
+          trap 'rm -rf "$staging"' EXIT
+          mkdir -p "$staging/$name"
+          bin="target/${{ matrix.target }}/release/gem"
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            cp "${bin}.exe" "$staging/$name/gem.exe"
+          else
+            cp "$bin" "$staging/$name/gem"
+          fi
+          cp LICENSE README.md "$staging/$name/"
+          mkdir -p "$repo_root/dist"
+          if [ "${{ matrix.archive_ext }}" = "zip" ]; then
+            out_zip="$repo_root/dist/${name}.zip"
+            if command -v cygpath >/dev/null 2>&1; then
+              out_zip="$(cygpath -w "$out_zip")"
+            fi
+            (cd "$staging" && 7z a -tzip "$out_zip" "$name" >/dev/null)
+            test -f "$repo_root/dist/${name}.zip"
+          else
+            tar -C "$staging" -czf "$repo_root/dist/${name}.tar.gz" "$name"
+            test -f "$repo_root/dist/${name}.tar.gz"
+          fi
+          ls -la "$repo_root/dist"
+
+      - name: Generate checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          for f in *.tar.gz *.zip; do
+            [ -e "$f" ] || continue
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$f"
+            else
+              shasum -a 256 "$f"
+            fi
+          done > "SHA256SUMS-${{ matrix.target }}.txt"
+          cat SHA256SUMS-${{ matrix.target }}.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gem-${{ matrix.target }}
+          path: |
+            dist/*
+
+  release:
+    name: publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Combine checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-artifacts
+          # Combine per-target checksum files into one deterministic file.
+          cat SHA256SUMS-*.txt | sort > SHA256SUMS.txt
+          rm -f SHA256SUMS-*.txt
+          echo "Combined SHA256SUMS.txt:"
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-artifacts/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true
