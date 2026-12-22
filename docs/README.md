@@ -1,39 +1,80 @@
 # GEM Documentation
 
-This directory contains the adopted architecture, versioned data contracts,
-and milestone evidence reports. Product principles and the full milestone
-checklist are maintained in the repository-root `context.md` and `todo.md`.
+This directory contains the architecture decisions, versioned JSON contracts,
+research workflow notes, and retained milestone verification reports for GEM.
+For build, quickstart, CLI reference, the VX-Underground corpus workflow, and
+current limitations, see the repository [`README.md`](../README.md).
 
 ## Architecture and contracts
 
-- [`architecture.md`](architecture.md) — package boundaries, data flow,
-  conventions, and accepted decisions.
-- [`inspection-schema-v1.md`](inspection-schema-v1.md) — inspection JSON
-  contract.
-- [`registry-schema-v1.md`](registry-schema-v1.md) — registry and storage
-  contract.
-- [`evidence-schema-v1.md`](evidence-schema-v1.md) — evidence bundle contract.
-- [`comparison-schema-v1.md`](comparison-schema-v1.md) — feature comparison
-  report contract.
-- [`analysis-adapters-v1.md`](analysis-adapters-v1.md) — supported YARA, capa,
-  and Ghidra import boundaries and limitations.
+- [`architecture.md`](architecture.md) — workspace boundaries, data flow,
+  determinism rules, error policy, and accepted decisions, including the local
+  corpus ingestion path.
+- [`inspection-schema-v1.md`](inspection-schema-v1.md) — `gem inspect`,
+  `gem identify`, `gem strings`, and `gem hash` JSON contracts.
+- [`registry-schema-v1.md`](registry-schema-v1.md) — SQLite schema v3
+  (`samples`, evidence tables, `corpus_provenance`), content-addressed storage,
+  migration policy, and registry JSON.
+- [`evidence-schema-v1.md`](evidence-schema-v1.md) — Evidence & Provenance v1
+  bundle contract and validation rules.
+- [`comparison-schema-v1.md`](comparison-schema-v1.md) — cross-sample feature
+  comparison and query report contract.
 - [`function-comparison-v1.md`](function-comparison-v1.md) — function-level
-  comparison report contract.
+  comparison report contract and non-conclusions.
+- [`analysis-adapters-v1.md`](analysis-adapters-v1.md) — YARA, capa, and Ghidra
+  import boundaries, version gates, and limitations.
 - [`pe-layout-research-v1.md`](pe-layout-research-v1.md) — experimental PE
   file-backed range audit, output, and limitations.
 - [`runtime-evidence-v1.md`](runtime-evidence-v1.md) — manual GDB event import
   and explicit static/runtime correlation workflow.
 
-## Milestone reports
+## Milestone history
 
-- [`phase3-report.md`](phase3-report.md) — evidence and provenance engine.
-- [`phase4-report.md`](phase4-report.md) — cross-sample comparison engine.
-- [`phase5-report.md`](phase5-report.md) — static analysis integrations.
-- [`phase6-report.md`](phase6-report.md) — function-level research.
-- [`phase7-report.md`](phase7-report.md) — native PE layout research.
-- [`phase8-report.md`](phase8-report.md) — runtime evidence integration.
+Milestones 0–8 were delivered in the repository history and are retained here
+as an engineering log rather than in the main README. Only reports that exist in
+this checkout are linked; earlier phase reports are not present.
 
-Milestone reports record delivered behavior, limitations, and checks actually
-run. Tool-specific runtime validation is stated separately from fixture-backed
-import validation.
+- **Milestones 0–2** — core workspace, byte-only PE/ELF inspection and string
+  extraction, harmless fixtures, SQLite registry, and content-addressed sample
+  storage.
+- **Milestone 3** — Evidence & Provenance v1 model, validation, import/query/
+  export commands, and schema v2 evidence tables. Contract:
+  [`evidence-schema-v1.md`](evidence-schema-v1.md). No standalone phase 3
+  report exists in this checkout.
+- **Milestone 4** — feature normalization, cross-sample comparison, and
+  observation/feature/shared queries. Contract:
+  [`comparison-schema-v1.md`](comparison-schema-v1.md). No standalone phase 4
+  report exists in this checkout.
+- **Milestone 5** — version-gated YARA/capa/Ghidra static-analysis adapters and
+  the Ghidra exporter. Contract:
+  [`analysis-adapters-v1.md`](analysis-adapters-v1.md). No standalone phase 5
+  report exists in this checkout.
+- **Milestone 6** — evidence-only function-level comparison. Contract:
+  [`function-comparison-v1.md`](function-comparison-v1.md). No standalone phase 6
+  report exists in this checkout.
+- **Milestone 7** — native PE file-layout range audit. Verification report:
+  [`phase7-report.md`](phase7-report.md).
+- **Milestone 8** — manually collected GDB runtime evidence import and explicit
+  static/runtime correlation. Verification report:
+  [`phase8-report.md`](phase8-report.md).
+- **Corpus hardening (current working tree)** — offline VX-Underground local
+  tree/archive ingestion, bounded ZIP/7z reader, provenance records, schema v3
+  `corpus_provenance` table, deterministic exact-pivot clustering, and
+  non-attribution diagnostics. Documented in [`../README.md`](../README.md) and
+  [`registry-schema-v1.md`](registry-schema-v1.md); no separate phase report
+  exists.
 
+Milestone reports describe delivered behavior, limits, and checks observed at
+the time of that milestone. Current commands, bounds, and limitations in the
+root README and contract documents take precedence where later work changed
+behavior.
+
+## External references
+
+- Workspace root: [`../README.md`](../README.md)
+- Fixture notes: [`../fixtures/README.md`](../fixtures/README.md)
+- Ghidra exporter script: [`../adapters/ghidra_export.py`](../adapters/ghidra_export.py)
+
+External tool format links in [`analysis-adapters-v1.md`](analysis-adapters-v1.md)
+are upstream documentation references; GEM itself performs no runtime network
+access.

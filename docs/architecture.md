@@ -1,12 +1,13 @@
 # GEM Architecture and Conventions
 
-Status: updated for Milestone 8 (2026-12-02). This document records the decisions
-used to implement Milestones 0–8 and the boundaries later milestones should
+Status: updated for the current working tree (2026-12-22), including offline
+VX-Underground corpus ingestion and schema v3. This document records the
+decisions used to implement GEM and the boundaries future changes should
 respect.
 
 ## 1. Scope and principles
 
-The architecture follows `context.md`:
+The architecture follows these principles:
 
 - Evidence before conclusions: preserve offsets, raw values, and provenance.
 - Offline and deterministic: no runtime network dependency; stable ordering.
@@ -49,6 +50,9 @@ depend on core/store domain types, not on the CLI.
 | `function_compare` | Function-level cross-sample matches with bounded supporting evidence |
 | `pe_layout` | Experimental PE raw file-range audit and evidence bundle generation |
 | `runtime` | GDB event import validation and static/runtime evidence correlation |
+| `archive` | Bounded ZIP/7z reading, password redaction, member path sanitization, symlink/special-entry rejection |
+| `corpus` | Exact PE pivots (imphash, Rich hash, section/overlay/resource hashes, normalized imports) |
+| `vxug` | Local VX-Underground path classification and non-attribution provenance records |
 
 ### Module boundaries (`gem-store`)
 
@@ -58,8 +62,9 @@ depend on core/store domain types, not on the CLI.
 | `error` | Structured storage and evidence ingestion errors (`StoreError`) |
 | `paths` | Digest-based layout, path traversal checks, directory safety |
 | `registry` | SQLite schema/migrations, sample import, lookup, listing, verification |
-| `evidence` | SQLite v2 evidence schema, transactional ingestion, and deterministic retrieval |
+| `evidence` | SQLite schema v2 evidence tables, transactional ingestion, and deterministic retrieval |
 | `compare` | Registry-backed feature/function/runtime comparisons and evidence queries |
+| `corpus` | SQLite v3 corpus provenance persistence, stats, exact-pivot clustering, and overlap leads |
 
 ### Module boundaries (`gem-cli`)
 
@@ -74,6 +79,7 @@ depend on core/store domain types, not on the CLI.
 | `analysis` | Bounded YARA, capa, and Ghidra result import dispatch |
 | `native` | Focused native research commands, currently PE file-layout audit |
 | `runtime` | Manual GDB event import and explicit static/runtime correlation |
+| `corpus` | Offline VX-Underground tree/archive ingestion, stats, clustering, and provenance commands |
 | `main` | Dispatch, writer setup, exit codes, broken-pipe handling |
 
 ## 3. Data flow
@@ -96,6 +102,29 @@ fingerprints are reported independently with source analysis and observation
 links. It does not generate a combined score or attribution conclusion. See
 [`function-comparison-v1.md`](function-comparison-v1.md).
 
+### Local VX-Underground corpus ingestion
+
+```text
+local directory or archive
+  │  symlink/special-entry checks, content-based ZIP/7z detection
+  ▼
+bounded archive traversal ──► sanitized member bytes ──► Registry::import_bytes (CAS)
+  │                                  │
+  │                                  ├─► VXUG path classification + archive chain
+  │                                  └─► companion PDF/TXT/MD hashes (never parsed)
+  ▼
+registry.import_bytes + link_corpus_provenance (one sample, many label links)
+  │
+  └─► corpus stats / provenance / cluster (recompute exact PE pivots from stored bytes)
+```
+
+Corpus ingestion is strictly offline. Archive member names are display labels
+only, passwords are explicit and never persisted, and decompressed bytes go
+directly into the content-addressed store. Clustering uses exact local pivots
+and reports gaps plus non-conclusions; unverified folder/report labels are not
+attribution. See [`../README.md`](../README.md) and
+[`registry-schema-v1.md`](registry-schema-v1.md).
+
 ### Native audit and manually collected runtime evidence
 
 ```text
@@ -113,39 +142,6 @@ unclaimed bytes. Runtime import requires an explicitly user-initiated session
 and preserves GDB source/session information; the CLI contains no GDB launch or
 target execution command. See [`pe-layout-research-v1.md`](pe-layout-research-v1.md)
 and [`runtime-evidence-v1.md`](runtime-evidence-v1.md).
-
-## 4. Decisions added for Milestones 5–8
-
-### ADR-017: Version-gated adapters retain tool provenance
-
-Adapters import structured reports, require an explicit tool version, and
-preserve original report bytes through registry ingestion. YARA input uses a
-documented GEM envelope based on match objects; capa accepts static JSON; Ghidra
-exports a validated Evidence v1 bundle. Tool schemas are not guessed from
-unstructured terminal output.
-
-### ADR-018: Function comparison is evidence-only
-
-Function identity is scoped by sample and entry address, with analysis and
-observation IDs retained as provenance. Function matching is separate from
-general feature comparison and requires at least two distinct samples. Exact
-graph fingerprints are reported only when exported graph data is present.
-
-### ADR-019: The native PE experiment audits file-backed ranges
-
-The focused native research question is whether parsed PE file bytes are
-accounted for by headers, sections, COFF symbols/strings, and the certificate
-table. The implementation reuses `goblin` for parsing and adds deterministic
-range accounting, overlap diagnostics, and unclaimed-tail reporting. It does
-not duplicate a general PE parser or assign semantic meaning to unclaimed data.
-
-### ADR-020: Runtime evidence is imported, never launched
-
-GDB workflow is strictly researcher initiated. GEM accepts a bounded structured
-event report, binds it to a registered sample digest and debugger version, and
-correlates explicit prediction IDs across selected analyses. Missing trace
-events are reported as not evaluated, while supplied outcomes retain their
-confidence and verification states. No CLI operation launches GDB or a sample.
 
 ### Inspection
 
@@ -391,6 +387,64 @@ provenance and is never used to build a path.
   capa input is version-gated native static JSON, Ghidra output is an Evidence
   v1 bundle, and unsupported shapes or versions fail visibly.
 
+### ADR-018: Function comparison is evidence-only
+
+- **Status:** accepted (Milestone 6).
+- **Decision:** scope function identity by sample and entry address (falling
+  back to analysis/observation IDs), require at least two distinct registered
+  samples, and report normalized names, exact metadata tuples, imported-call
+  target sets, and exact Ghidra basic-block graph fingerprints separately.
+- **Rationale:** function-level leads should retain analysis and observation
+  provenance rather than collapsing into a similarity score.
+- **Consequence:** graph fingerprints are reported only when exported graph
+  data is present; call patterns can be incomplete; no code equivalence or
+  attribution is inferred. See [`function-comparison-v1.md`](function-comparison-v1.md).
+
+### ADR-019: The native PE experiment audits file-backed ranges
+
+- **Status:** accepted (Milestone 7).
+- **Decision:** reuse `goblin` for parsing and add deterministic file-offset
+  accounting for headers, raw sections, COFF symbols/strings, certificate table,
+  unclaimed internal ranges, and trailing overlay candidates, emitting a
+  versioned report and Evidence v1 bundle with optional registry ingest.
+- **Rationale:** answer a focused raw-file coverage question without duplicating
+  a general PE parser or assigning semantic meaning to unclaimed bytes.
+- **Consequence:** malformed ranges remain visible as diagnostics/errors;
+  Authenticode validation, entropy, and semantic interpretation of unclaimed
+  bytes are out of scope. See [`pe-layout-research-v1.md`](pe-layout-research-v1.md).
+
+### ADR-020: Runtime evidence is imported, never launched
+
+- **Status:** accepted (Milestone 8).
+- **Decision:** accept bounded structured GDB event JSON that asserts a
+  user-initiated session, bind it to a registered sample digest and debugger
+  version, and correlate explicit prediction IDs across selected static/runtime
+  analyses.
+- **Rationale:** preserve manual researcher evidence without giving GEM any
+  debugger-launch or target-execution path.
+- **Consequence:** missing trace events are not evaluated; supplied outcomes
+  retain confidence and verification states; `user_initiated` remains a report
+  assertion. See [`runtime-evidence-v1.md`](runtime-evidence-v1.md).
+
+### ADR-021: Offline corpus ingestion uses bounded readers and exact-pivot leads
+
+- **Status:** accepted (corpus hardening, current working tree).
+- **Decision:** read local VX-Underground directory trees and ZIP/7z archives
+  with explicit depth/entry/size/uncompressed/ratio bounds and explicit password
+  candidates; sanitize member names as display labels; send decompressed bytes
+  directly to the CAS; persist multiple non-attribution provenance links in
+  schema v3 `corpus_provenance`; recompute exact PE pivots from stored bytes for
+  deterministic clustering and overlap leads.
+- **Rationale:** local corpora are large, untrusted, and often mislabeled;
+  research value comes from reproducible pivots and traceable local provenance,
+  not from downloads, extraction to disk, or attribution inference.
+- **Consequence:** no network client is used; archive passwords are redacted and
+  never persisted; clustering covers exact `imphash`, `rich_hash`,
+  `section_sha256`, `overlay_sha256`, `resource_sha256`, and
+  `normalized_imports` only (no fuzzy hashing); folder/collection/report labels
+  remain `unverified_external_label`. See [`../README.md`](../README.md) and
+  [`registry-schema-v1.md`](registry-schema-v1.md).
+
 ## 5. Determinism rules
 
 - Arrays preserve parser or on-disk order (sections, segments, imports, exports,
@@ -427,9 +481,23 @@ Storage:
 - `StoreError::SchemaVersion` refuses databases created by a newer build.
 - `StoreError::NotFound` is used for unknown digests during `show`/`verify`.
 
+Corpus and archive bounds:
+
+- Loose corpus symlinks/special entries and archive symlink/reparse/special
+  entries are rejected with diagnostics; member paths reject absolute paths,
+  drive/colon components, and `..` traversal.
+- Default archive bounds: depth 2, 10,000 entries, 64 MiB per loose file and
+  archive member, 2 GiB total uncompressed bytes per run, and 100:1 compression
+  ratio above 1 MiB. Archive failures are structured diagnostics without
+  password values.
+- `--dry-run` opens no registry and writes nothing. Schema version 3 is refused
+  below the current migration path only by explicit migration and refused above
+  `DB_SCHEMA_VERSION` with `StoreError::SchemaVersion`.
+
 Exit codes: clap usage errors exit 2; operational errors print `error: ...` and
 exit 1; `sample verify` exits 1 when any sample fails verification even though
-the report itself was produced; broken pipes after successful output exit 0.
+the report itself was produced; malformed binaries reported with diagnostics
+exit 0; broken pipes after successful output exit 0.
 
 ## 7. Testing conventions
 
@@ -450,12 +518,16 @@ the report itself was produced; broken pipes after successful output exit 0.
 
 ## 8. Deferred decisions
 
-- External analysis tool adapters (Milestone 5).
 - Sample deletion, garbage collection, and registry compaction (not scheduled).
-- Multi-process/locking stress testing beyond SQLite's own locking (Milestone
-  10 security review).
-- Function-level identity and comparison (Milestone 6).
-- Native research module boundaries and any justified `unsafe` isolation
-  (Milestone 7).
+- Multi-process/locking stress testing beyond SQLite's own locking (not yet
+  performed; see current limitations in [`../README.md`](../README.md)).
+- Built-in fuzzy hashing (for example TLSH/ssdeep) and dynamic unpacking or
+  emulation (not implemented; corpus clustering remains exact-pivot only).
+- Cross-parser disagreement analysis and additional PE normalization fields
+  (delay-load/bound imports, resources/certificate contents, Rich headers in the
+  normal inspection report) are future work.
+- Automated Python `pefile` parity and opt-in Corkami PE corpus checks are not
+  present in this checkout.
 
-These decisions are deliberately deferred until their milestones require them.
+These decisions are deliberately deferred until a concrete research workflow
+requires them.

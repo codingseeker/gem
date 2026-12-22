@@ -28,12 +28,15 @@ This document describes the JSON emitted by `gem inspect`, `gem identify`, and
 | `format` | `"pe" \| "elf" \| "unknown"` | Magic-based identification |
 | `architecture` | object or null | Canonical machine, bitness, endianness |
 | `pe` | object or null | PE metadata when parsing succeeded |
+| `pe_triage` | object or null | Raw-byte PE triage when the input is an identifiable PE; may be present when `pe` is null |
 | `elf` | object or null | ELF metadata when parsing succeeded |
 | `strings` | object or null | String extraction result; null when disabled |
 | `diagnostics` | array | Info/warning/error observations about inspection |
 
 `format` can be `"pe"` while `pe` is `null` if the signature is valid but
-parsing failed. Inspect `diagnostics`.
+parsing failed. Inspect `diagnostics`. When the MZ header and PE signature are
+identifiable, `pe_triage` is still populated with partial results and triage
+diagnostics even if the full `goblin` parser rejects the image.
 
 ### `Architecture`
 
@@ -55,7 +58,9 @@ derivable. Endianness is `"little"` or `"big"`.
 `level` is `"info"`, `"warning"`, or `"error"`. Parser failures are `error`
 diagnostics in an otherwise successful report. Truncation is reported as a
 `warning`. Unrecognized formats produce an `info` diagnostic when no more
-specific note applies.
+specific note applies. Raw-byte triage diagnostics are also appended to this
+top-level array as `warning` entries prefixed `PE triage [<code>]: <message>`,
+in addition to remaining in `pe_triage.diagnostics`.
 
 ### `EntryPoint`
 
@@ -125,6 +130,174 @@ Import hints are not separately exposed by the current parser accessor.
 `name`, `value`, `section_number`, `symbol_type`, `storage_class`, and resolved
 `section`. COFF symbol values are recorded as-is. Long names are resolved
 through the COFF string table when present.
+
+## PE triage object
+
+`pe_triage` is computed by the shared raw-byte layer used by `gem inspect` and
+`gem corpus import --inspect`. It is `null` for non-PE inputs, and present for
+identifiable PE inputs (including malformed/truncated images) regardless of
+whether `pe` parsed. Parsing is bytes-only, bounded, deterministic, and never
+executes or loads the sample. Sections/entries preserve the orders documented
+below; no wall-clock time is generated.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `imphash` | string or null | Mandiant/`pefile`-compatible import hash; null when no imports were parsed |
+| `rich_header` | object or null | Decoded Rich header metadata |
+| `entropy` | object | Full-file, per-section, and overlay Shannon entropy |
+| `overlay` | object or null | Trailing bytes after accounted PE data |
+| `anomalies` | array | Evidence-backed structural flags; never malicious verdicts or scores |
+| `tls_callbacks` | object or null | TLS callback summary from `DataDirectory[9]` |
+| `delay_imports` | object or null | Delay-load import summary from `DataDirectory[13]` |
+| `security_directory` | object or null | Authenticode security directory metadata from `DataDirectory[4]` |
+| `resources` | object or null | Resource directory leaf summary from `DataDirectory[2]` |
+| `diagnostics` | array | `{ "code": string, "message": string }` bounded triage diagnostics |
+
+### `imphash`
+
+Implemented to match Mandiant/`pefile` semantics:
+
+- Imports are emitted in descriptor/thunk order without sorting or deduplication.
+- Each library name is lowercased; only a suffix after the last `.` equal to
+  `dll`, `ocx`, or `sys` is stripped.
+- Named imports are lowercased. Ordinal imports resolve through static tables
+  for `oleaut32.dll`, `ws2_32.dll`, and `wsock32.dll` (using the full lowercased
+  DLL name); unresolved ordinals use the fallback `ord<N>`.
+- The hash is the lowercase MD5 of comma-joined `library.function` entries. If
+  no imports are parsed, `imphash` is `null` (for example when the import
+  directory is absent or truncated).
+
+### `rich_header`
+
+| Field | Meaning |
+|---|---|
+| `checksum` | Footer key dword following `Rich` |
+| `checksum_valid` | True when the `DanS` marker, three repeated key dwords, and footer key pattern validate |
+| `entries` | Decoded `{ "product_id": number, "build_id": number, "count": number }` entries, capped at 1024 |
+| `truncated` | True when the 1024-entry cap was reached |
+| `rich_hash_md5` | Lowercase MD5 of clear (XOR-decoded) bytes from `DanS` (`0x80`) up to the `Rich` marker |
+
+Each component dword decodes as `(product_id << 16) | build_id` and is paired
+with `count`. A tampered footer key sets `checksum_valid: false`; the decoded
+metadata and hash are still reported as observations, not trust signals.
+
+### `entropy`
+
+```json
+{
+  "full_file": 0.7784,
+  "sections": [
+    {
+      "index": 0,
+      "name": ".text",
+      "raw_offset": 1024,
+      "raw_size": 1024,
+      "hashed_size": 1024,
+      "entropy": 0.845,
+      "clamped_to_eof": false
+    }
+  ],
+  "overlay": 3.0717
+}
+```
+
+All entropy values are deterministic Shannon entropy rounded to four decimal
+places (`0.0` for empty ranges). `full_file` covers the complete input;
+`sections` follows section-table order and hashes each section's raw file range
+(`raw_offset`/`raw_size`). `SizeOfRawData == 0` yields `hashed_size: 0` and
+`entropy: 0.0`. A declared raw range extending past EOF is clamped to EOF with
+`clamped_to_eof: true` and a `pe_section_raw_range_clamped` diagnostic; the
+clamped range length is `hashed_size`. `overlay` repeats the overlay entropy
+or is `null` when no overlay exists.
+
+### `overlay`
+
+Overlay start uses `pefile`-compatible accounting: the latest in-file end among
+the optional header, each section raw range, and every data directory except
+`IMAGE_DIRECTORY_ENTRY_SECURITY` (mapped to file offsets), returned only when
+trailing bytes remain.
+
+| Field | Meaning |
+|---|---|
+| `offset` | Raw file offset where trailing bytes begin |
+| `size` | Number of trailing bytes |
+| `sha256` | Lowercase SHA-256 of the trailing bytes |
+| `entropy` | Shannon entropy of the trailing bytes |
+| `overlaps_security_directory` | True when the trailing range overlaps a non-empty security directory range |
+| `accounted_by_security_directory` | True when the security directory covers the trailing range through EOF |
+| `classification` | `"security_directory"`, `"security_directory_overlap"`, or `"unaccounted"` |
+
+The security directory is excluded from overlay-start accounting because it
+uses a raw file offset; `security_directory` and these booleans distinguish
+certificate-table bytes from unaccounted trailing data.
+
+### `anomalies`
+
+Each anomaly is `{ "code", "message", "file_offset", "section_index",
+"section_name", "value" }` with nullable evidence fields where not applicable.
+Messages and values report evidence and never assign maliciousness:
+
+| Code | Evidence |
+|---|---|
+| `wx_section` | Section has both write and execute characteristics; includes section characteristics |
+| `entrypoint_outside_executable_section` | Entry-point RVA is not inside any execute-capable section (reported when at least one section parsed) |
+| `entrypoint_in_last_section` | Entry-point RVA lies inside the last section-table entry |
+| `timestamp_zero_or_future` | COFF `TimeDateStamp` is zero or later than the fixed cutoff `2524608000` (2050-01-01T00:00:00Z) |
+| `optional_checksum_mismatch` | Non-zero stored optional-header checksum differs from the PE checksum computed while skipping the checksum field |
+| `overlapping_section_raw_ranges` | Two non-empty section raw ranges overlap; includes both ranges, capped at 64 pairs with a diagnostic |
+| `section_name_non_ascii_or_empty` | Section name bytes are empty or contain bytes `>= 0x80`; includes raw name bytes |
+
+### `tls_callbacks`
+
+Summary from `DataDirectory[9]`: `directory_rva`, `directory_size`,
+`callback_table_virtual_address`, `callback_table_rva`,
+`callback_table_file_offset`, `callbacks` (callback VAs in table order), and
+`truncated`. Traversal is cycle-safe and capped at 256 callbacks; malformed or
+unmapped directories return a summary with diagnostics where representable.
+
+### `delay_imports`
+
+Summary from `DataDirectory[13]`: `directory_rva`, `directory_size`,
+`descriptors`, `total_imports`, and `truncated`. Each descriptor contains
+`dll_name`, `attributes`, `module_handle_rva`, `import_address_table_rva`,
+`import_name_table_rva`, `bound_import_address_table_rva`,
+`unload_information_table_rva`, `timestamp`, `imports`, and
+`imports_truncated`. Each import symbol is `{ "name", "ordinal", "by_ordinal",
+"hint" }`. Traversal supports RVA-based (`attributes & 1`) and legacy VA-based
+fields, detects descriptor/thunk cycles, and bounds descriptors (256) and total
+imports (4096).
+
+### `security_directory`
+
+Metadata only; `parsed_metadata_only` is always `true`. Fields are
+`file_offset` (raw file offset, not an RVA), `size`, `in_file`, `certificates`,
+and `truncated`. Each certificate entry is `{ "offset", "length", "revision",
+"certificate_type", "pkcs7_sha256", "truncated" }`: `pkcs7_sha256` is the
+SHA-256 of the payload after the 8-byte `WIN_CERTIFICATE` header for type 2
+(`WIN_CERT_TYPE_PKCS_SIGNED_DATA`), else `null`. The directory does not validate
+Authenticode signatures, parse certificate contents, check revocation, or
+verify an OS trust chain.
+
+### `resources`
+
+Summary from `DataDirectory[2]`: `directory_rva`, `directory_size`, `leaves`,
+`visited_offsets`, `cycle_offsets`, `truncated`, and `entries_visited`. Each
+leaf is `{ "path", "data_rva", "data_file_offset", "size", "code_page",
+"sha256", "hashed" }`; path elements are `{ "name": string|null, "id":
+number|null }` in root-to-leaf order. `visited_offsets` is the sorted set of
+resource-relative directory offsets visited; `cycle_offsets` is the sorted set
+revisited during traversal (cycle evidence). Traversal is bounded (depth 32,
+4096 entries, 1024 leaves, 8 MiB hashed payload bytes) and cycle-safe;
+incomplete/cyclic/truncated trees set `truncated` where applicable and emit
+`pe_resource_*` diagnostics. Unmapped or out-of-file leaves have `sha256: null`
+and `hashed: false`.
+
+### `diagnostics`
+
+Each diagnostic is `{ "code": string, "message": string }` in deterministic
+diagnostic order. Triage diagnostics cover truncated headers/section tables,
+clamped section ranges, import/delay-load/TLS/resource cycles, resource
+truncation, and bounded-list caps. They also appear in top-level `diagnostics`.
 
 ## ELF object
 

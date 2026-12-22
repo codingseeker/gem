@@ -1,12 +1,14 @@
 # Sample Registry and Storage — Version 1
 
-This document describes the on-disk SQLite schema (currently version 2) and
-the JSON emitted by `gem sample ...` and `gem evidence ...`.
+This document describes the on-disk SQLite schema (currently version 3) and
+the JSON emitted by `gem sample ...`, `gem evidence ...`, and the corpus
+reporting commands.
 
 Source of truth:
 
 - `crates/gem-store/src/registry.rs` — core database open, v1 schema, migrations
 - `crates/gem-store/src/evidence.rs` — v2 evidence schema, ingestion, retrieval
+- `crates/gem-store/src/corpus.rs` — v3 corpus provenance schema and queries
 - `crates/gem-store/src/model.rs` — serialized record types
 - `crates/gem-store/src/paths.rs` — storage layout and path safety
 
@@ -70,13 +72,16 @@ registered samples via foreign keys.
    A match reports `duplicate`; a mismatch is an integrity error.
 5. If an unregistered file already exists at the digest path, it is verified
    before adoption. A mismatch is an integrity error.
-6. Metadata is inserted in a transaction. A uniqueness race is resolved by
+6. `Registry::import_bytes` follows the same direct-to-CAS storage path for
+   already-buffered corpus archive members; no archive-supplied path is used on
+   disk. `read_sample_bytes` supports verified stored-byte reads for clustering.
+7. Metadata is inserted in a transaction. A uniqueness race is resolved by
    verifying the winning row's stored bytes and reporting `duplicate`.
-7. Failure paths remove newly created content when no row references it.
+8. Failure paths remove newly created content when no row references it.
 
-## SQLite schema (version 2)
+## SQLite schema (version 3)
 
-Schema version is stored in `PRAGMA user_version` (`DB_SCHEMA_VERSION = 2`).
+Schema version is stored in `PRAGMA user_version` (`DB_SCHEMA_VERSION = 3`).
 
 ### Version 1 table (`samples`)
 
@@ -131,12 +136,46 @@ CREATE TABLE samples (
 - `relationship_evidence`: composite primary key `(analysis_id, relationship_id, target_analysis_id, observation_id)`,
   enforcing foreign keys to both `relationships` and `observations`.
 
+### Version 3 table (`corpus_provenance`)
+
+Added for local VX-Underground corpus ingestion.
+Each row links one local corpus occurrence to a registered sample; identical
+links are idempotent, while distinct collections, folder labels, archive chains,
+or companion sets create multiple rows for the same sample digest.
+
+```sql
+CREATE TABLE corpus_provenance (
+    provenance_id          INTEGER PRIMARY KEY,
+    sample_sha256          TEXT NOT NULL REFERENCES samples(sha256) ON DELETE RESTRICT,
+    source                 TEXT NOT NULL CHECK (length(source) > 0),
+    source_url             TEXT NOT NULL CHECK (length(source_url) > 0),
+    origin                 TEXT NOT NULL CHECK (origin = 'vx-underground-local-corpus'),
+    collection             TEXT NOT NULL CHECK (length(collection) > 0),
+    folder_label           TEXT NOT NULL CHECK (length(folder_label) > 0),
+    verification_status    TEXT NOT NULL CHECK (verification_status = 'unverified_external_label'),
+    archive_chain_json     TEXT NOT NULL,
+    companion_reports_json TEXT NOT NULL,
+    ingested_at_unix       INTEGER NOT NULL CHECK (ingested_at_unix >= 0),
+    UNIQUE (sample_sha256, source, collection, folder_label, archive_chain_json, companion_reports_json)
+) STRICT;
+
+CREATE INDEX idx_corpus_provenance_sample ON corpus_provenance(sample_sha256, provenance_id);
+CREATE INDEX idx_corpus_provenance_source_collection ON corpus_provenance(source, collection);
+```
+
+`archive_chain_json` and `companion_reports_json` store deterministic JSON arrays
+of archive-chain entries (`archive_sha256`, `archive_name`, `member_path`) and
+companion-report hashes (`filename`, `sha256`, `size_bytes`). Provenance strings
+are local, unverified external labels and cannot be stored as confirmed
+attribution: `origin` and `verification_status` are constrained to the
+non-attribution marker values above.
+
 Schema notes:
 
 - `STRICT` tables reject type mismatches; SQLite 3.45.3 is bundled and supports
   this (introduced in 3.37).
 - `PRAGMA foreign_keys = ON` is set on every connection and enforced across all
-  version 2 evidence tables (`ON DELETE RESTRICT`).
+  version 2 evidence tables and version 3 corpus provenance (`ON DELETE RESTRICT`).
 - `journal_mode = WAL`, `synchronous = FULL`, and a 5000 ms busy timeout are set
   at open time.
 - Numeric location fields (`file_offset`, `virtual_address`, `rva`, `size_bytes`)
@@ -146,14 +185,17 @@ Schema notes:
 
 ## Migration policy
 
-- A database with `user_version = 0` receives both version 1 and version 2
-  schemas in one transaction, and `user_version` is set to `2`.
-- A database with `user_version = 1` receives the version 2 schema in one
-  transaction (preserving all existing `samples` rows), and `user_version` is
-  set to `2`.
-- A database with `user_version = 2` is used as-is.
+- A database with `user_version = 0` receives version 1, version 2, and
+  version 3 schemas in one transaction, and `user_version` is set to `3`.
+- A database with `user_version = 1` receives the version 2 and version 3
+  schemas in one transaction (preserving all existing `samples` rows), and
+  `user_version` is set to `3`.
+- A database with `user_version = 2` receives the version 3 schema in one
+  transaction (preserving samples and evidence), and `user_version` is set to
+  `3`.
+- A database with `user_version = 3` is used as-is.
 - A database with a higher version is refused with
-  `registry schema version N is not supported; this build supports version 2`.
+  `registry schema version N is not supported; this build supports version 3`.
 - Schema changes bump `DB_SCHEMA_VERSION`, add an explicit migration path, and
   update this document. Registry JSON changes bump `REGISTRY_SCHEMA_VERSION`.
 
@@ -256,6 +298,42 @@ Verification rules:
 
 Omitting the digest verifies every sample, ordered by `sha256`. Supplying a
 digest verifies exactly that sample; an unknown digest is exit 1.
+
+## Corpus JSON contracts
+
+All corpus commands emit JSON schema version 1 (`CORPUS_SCHEMA_VERSION = 1`
+for stored queries and `IMPORT_SUMMARY_SCHEMA_VERSION = 1` for import), with
+sorted/stable arrays and explicit non-conclusions.
+
+- `gem corpus import vxug ... --json`: import summary with `schema_version`,
+  `source`, `data_root`, `input_path`, `dry_run`, counters (`scanned_files`,
+  `archives_opened`, `archive_entries_seen`, `samples_imported`,
+  `pe_imported`, `elf_imported`, `pe_samples_seen`, `elf_samples_seen`,
+  `duplicate_cas_hits`, `provenance_links_created`,
+  `duplicate_provenance_links`, `cross_collection_provenance_links`,
+  `companion_hashes`, `skipped_non_binaries`, `skipped_format_filtered`,
+  `skipped_oversize`), `diagnostics` (redacted structured archive/file
+  problems), and, when `--inspect` is set, `inspections` entries with
+  `sha256`, `path`, `size_bytes`, `format`, and `pe_pivots` (`imphash`,
+  `rich_hash`, `section_sha256`, `overlay_sha256`, `resource_sha256`,
+  `normalized_imports`).
+- `gem corpus stats --json`: `schema_version`, optional `source_filter` /
+  `collection_filter`, `data_root`, provenance/sample counts, collection and
+  folder-label summaries, and companion/cross-label/cross-collection counts.
+- `gem corpus cluster --json`: `schema_version`, selected `by` pivots,
+  `min_size`, optional filters, `data_root`, `clusters` (each with pivot value,
+  samples, provenance labels, companion reports, evidence/gaps/lead flags and
+  non-conclusions), `cross_label_collisions`, `identical_sha_overlaps`, and
+  `non_conclusions`. Clusters are exact-pivot investigative leads only; no
+  attribution claim is made.
+- `gem corpus provenance <sha256> --json`: `schema_version`, `data_root`,
+  `sample` record, and ordered `provenance` records including archive chain,
+  companion reports, `origin`, `verification_status`, and
+  `ingested_at_unix` (observed wall-clock provenance, like the sample
+  `imported_at_unix`).
+- `--dry-run` performs no database open and writes neither samples nor
+  provenance records. Archive passwords are never persisted in any table or
+  JSON field.
 
 ## Determinism and provenance
 

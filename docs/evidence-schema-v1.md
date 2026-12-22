@@ -8,8 +8,9 @@ Source of truth:
 
 - `crates/gem-core/src/evidence.rs` — domain entities, enums, validation, and
   `InspectionReport` conversion (`evidence_from_inspection`)
-- `crates/gem-store/src/evidence.rs` — SQLite v2 persistence, ingestion checks,
-  and deterministic retrieval/export
+- `crates/gem-store/src/evidence.rs` — SQLite evidence persistence (introduced
+  by schema v2 and present in current schema v3), ingestion checks, and
+  deterministic retrieval/export
 
 ## 1. Conventions
 
