@@ -1,8 +1,8 @@
 # Sample Registry and Storage — Version 1
 
-This document describes the on-disk SQLite schema (currently version 3) and
-the JSON emitted by `gem sample ...`, `gem evidence ...`, and the corpus
-reporting commands.
+This document describes the on-disk SQLite schema (currently version 6) and
+the JSON emitted by `gem sample ...`, `gem evidence ...`, corpus commands, and
+analyst workspace commands (`tag`/`note`/`case`).
 
 Source of truth:
 
@@ -79,9 +79,9 @@ registered samples via foreign keys.
    verifying the winning row's stored bytes and reporting `duplicate`.
 8. Failure paths remove newly created content when no row references it.
 
-## SQLite schema (version 3)
+## SQLite schema (version 6)
 
-Schema version is stored in `PRAGMA user_version` (`DB_SCHEMA_VERSION = 3`).
+Schema version is stored in `PRAGMA user_version` (`DB_SCHEMA_VERSION = 6`).
 
 ### Version 1 table (`samples`)
 
@@ -183,19 +183,41 @@ Schema notes:
   unsigned addresses (including high-half addresses) are preserved losslessly
   and sort identically to unsigned integers.
 
+### Version 4/5 indexes (corpus/observation lookups)
+
+Version 4 adds observation indexes used by evidence/corpus lookups:
+
+- `idx_observations_sample_custom_type (sample_sha256, custom_type)`
+- `idx_observations_analysis_custom_type (analysis_id, custom_type)`
+
+Version 5 adds correlation indexes:
+
+- `idx_observations_type_normalized (observation_type, normalized_value)`
+- `idx_observations_custom_normalized (custom_type, normalized_value)`
+- `idx_corpus_provenance_collection_label (collection, folder_label)`
+
+### Version 6 tables (analyst workspace)
+
+Version 6 adds local analyst workspace tables (all `STRICT`, FK-enforced):
+
+- `sample_tags(sample_sha256 TEXT FK samples.sha256 ON DELETE CASCADE, tag TEXT, created_at_unix INTEGER, PRIMARY KEY(sample_sha256, tag))`
+- `sample_notes(note_id INTEGER PK AUTOINCREMENT, sample_sha256 TEXT FK samples.sha256 ON DELETE CASCADE, body TEXT, created_at_unix INTEGER)`
+- `cases(case_id TEXT PK, title TEXT, created_at_unix INTEGER)`
+- `case_samples(case_id TEXT FK cases.case_id ON DELETE CASCADE, sample_sha256 TEXT FK samples.sha256 ON DELETE CASCADE, added_at_unix INTEGER, PRIMARY KEY(case_id, sample_sha256))`
+
+Indexes: `idx_sample_tags_tag(tag, sample_sha256)`, `idx_sample_notes_sample(sample_sha256, note_id)`, `idx_case_samples_sample(sample_sha256, case_id)`.
+
 ## Migration policy
 
-- A database with `user_version = 0` receives version 1, version 2, and
-  version 3 schemas in one transaction, and `user_version` is set to `3`.
-- A database with `user_version = 1` receives the version 2 and version 3
-  schemas in one transaction (preserving all existing `samples` rows), and
-  `user_version` is set to `3`.
-- A database with `user_version = 2` receives the version 3 schema in one
-  transaction (preserving samples and evidence), and `user_version` is set to
-  `3`.
-- A database with `user_version = 3` is used as-is.
+- A database with `user_version = 0` receives versions 1–6 in one transaction and `user_version` is set to `6`.
+- A database with `user_version = 1` receives versions 2–6 in one transaction (preserving existing `samples` rows).
+- A database with `user_version = 2` receives versions 3–6 in one transaction (preserving samples/evidence).
+- A database with `user_version = 3` receives versions 4–6 in one transaction.
+- A database with `user_version = 4` receives versions 5–6 in one transaction.
+- A database with `user_version = 5` receives version 6 in one transaction.
+- A database with `user_version = 6` is used as-is.
 - A database with a higher version is refused with
-  `registry schema version N is not supported; this build supports version 3`.
+  `registry schema version N is not supported; this build supports version 6`.
 - Schema changes bump `DB_SCHEMA_VERSION`, add an explicit migration path, and
   update this document. Registry JSON changes bump `REGISTRY_SCHEMA_VERSION`.
 

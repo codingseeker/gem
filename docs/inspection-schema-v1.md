@@ -30,6 +30,7 @@ This document describes the JSON emitted by `gem inspect`, `gem identify`, and
 | `pe` | object or null | PE metadata when parsing succeeded |
 | `pe_triage` | object or null | Raw-byte PE triage when the input is an identifiable PE; may be present when `pe` is null |
 | `elf` | object or null | ELF metadata when parsing succeeded |
+| `elf_triage` | object or null | Raw-byte ELF triage when the input is an identifiable ELF; may be present when `elf` is null |
 | `strings` | object or null | String extraction result; null when disabled |
 | `diagnostics` | array | Info/warning/error observations about inspection |
 
@@ -37,6 +38,10 @@ This document describes the JSON emitted by `gem inspect`, `gem identify`, and
 parsing failed. Inspect `diagnostics`. When the MZ header and PE signature are
 identifiable, `pe_triage` is still populated with partial results and triage
 diagnostics even if the full `goblin` parser rejects the image.
+
+`format` can be `"elf"` while `elf` is `null` if ELF magic is present but full
+parsing fails. When ELF magic is identifiable, `elf_triage` is still populated
+with partial raw-byte triage and diagnostics.
 
 ### `Architecture`
 
@@ -73,6 +78,19 @@ in addition to remaining in `pe_triage.diagnostics`.
 
 For ELF shared objects or relocatable objects, `virtual_address` may be `0` and
 `file_offset`/`section` may be null. No mapping is guessed.
+
+## ELF triage (`elf_triage`)
+
+`elf_triage` is a raw-byte, evidence-backed ELF view (independent of full
+`goblin` parse success). It includes:
+
+- `entropy.full_file` and `entropy.sections[]` (deterministic Shannon entropy, 4 decimal places; section SHA-256 when bytes are available; `SHT_NOBITS`/truncated ranges handled with diagnostics)
+- `build_id` (`.note.gnu.build-id` / `PT_NOTE`, `NT_GNU_BUILD_ID=3`, lowercase hex)
+- `dynamic` metadata (`interpreter`/`PT_INTERP`, `soname`, `rpath`, `runpath`, `bind_now`, flags)
+- `security`: `nx` (`PT_GNU_STACK` non-exec), `pie` (ET_DYN + `DF_1_PIE` or `PT_INTERP` distinction), `relro` (`none`/`partial`/`full`), `stack_canary` (`__stack_chk_fail` / `__stack_chk_guard` symbol presence)
+- `import_hash_sha256` (SHA-256 of sorted, deduplicated normalized undefined dynamic import symbols; named to avoid confusion with PE MD5 imphash) and `import_count`
+- `anomalies[]` (evidence-backed, never verdicts): e.g. `rwx_segment`, `rwx_section`, `missing_section_header_table`, `entrypoint_outside_executable_segment`, `high_entropy_stripped_binary`
+- `diagnostics[]` (bounded parse/coverage notes)
 
 ## PE object
 

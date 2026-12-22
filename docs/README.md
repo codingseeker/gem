@@ -12,17 +12,18 @@ current limitations, see the repository [`README.md`](../README.md).
   corpus ingestion path.
 - [`inspection-schema-v1.md`](inspection-schema-v1.md) — `gem inspect`,
   `gem identify`, `gem strings`, and `gem hash` JSON contracts.
-- [`registry-schema-v1.md`](registry-schema-v1.md) — SQLite schema v5
-  (`samples`, evidence tables, `corpus_provenance`), content-addressed storage,
-  migration policy, and registry JSON.
+- [`registry-schema-v1.md`](registry-schema-v1.md) — SQLite schema v6
+  (`samples`, evidence tables, `corpus_provenance`, analyst workspace tables),
+  content-addressed storage, migration policy, and registry JSON.
 - [`evidence-schema-v1.md`](evidence-schema-v1.md) — Evidence & Provenance v1
   bundle contract and validation rules.
 - [`comparison-schema-v1.md`](comparison-schema-v1.md) — cross-sample feature
   comparison and query report contract.
 - [`function-comparison-v1.md`](function-comparison-v1.md) — function-level
   comparison report contract and non-conclusions.
-- [`analysis-adapters-v1.md`](analysis-adapters-v1.md) — YARA, capa, and Ghidra
-  import boundaries, version gates, and limitations.
+- [`analysis-adapters-v1.md`](analysis-adapters-v1.md) — YARA (yara-python JSON,
+  yara-x JSON, `yara -s -m` text), capa, Ghidra, and FLOSS import boundaries,
+  version gates, and limitations.
 - [`pe-layout-research-v1.md`](pe-layout-research-v1.md) — experimental PE
   file-backed range audit, output, and limitations.
 - [`runtime-evidence-v1.md`](runtime-evidence-v1.md) — manual GDB event import
@@ -57,10 +58,11 @@ this checkout are linked; earlier phase reports are not present.
 - **Milestone 8** — manually collected GDB runtime evidence import and explicit
   static/runtime correlation. Verification report:
   [`phase8-report.md`](phase8-report.md).
-- **Corpus hardening (current working tree)** — offline VX-Underground local
-  tree/archive ingestion, bounded ZIP/7z reader, provenance records, schema v3
-  `corpus_provenance` table, deterministic exact-pivot clustering, and
-  non-attribution diagnostics. Documented in [`../README.md`](../README.md) and
+- **Current working tree (Phases 1–5 / schema v6)** — offline VX-Underground
+  ingestion, bounded ZIP/7z reader, provenance, deterministic exact+TLSH
+  clustering, ELF triage parity, analyst tags/notes/cases, safe sample
+  export/remove/GC, shell completions, and YARA/FLOSS adapter ergonomics.
+  Documented in [`../README.md`](../README.md) and
   [`registry-schema-v1.md`](registry-schema-v1.md); no separate phase report
   exists.
 

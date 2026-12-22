@@ -1,9 +1,9 @@
 # GEM Architecture and Conventions
 
 Status: updated for the current working tree (2026-12-22), including offline
-VX-Underground corpus ingestion and schema v5. This document records the
-decisions used to implement GEM and the boundaries future changes should
-respect.
+VX-Underground corpus ingestion, ELF triage parity, analyst workspace/lifecycle
+commands, and schema v6. This document records the decisions used to implement
+GEM and the boundaries future changes should respect.
 
 ## 1. Scope and principles
 

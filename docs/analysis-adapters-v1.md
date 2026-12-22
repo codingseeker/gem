@@ -1,13 +1,13 @@
 # Static Analysis Adapters — Version 1
 
-This document specifies the import boundary for YARA, capa, and Ghidra outputs.
-Adapters convert tool results into the existing Evidence JSON v1 domain model;
-they do not change the evidence or registry schema versions.
+This document specifies the import boundary for YARA, capa, Ghidra, and FLOSS
+outputs. Adapters convert tool results into the existing Evidence JSON v1 domain
+model; they do not change the evidence or registry schema versions.
 
 ## Import command
 
 ```text
-gem analysis import <yara|capa|ghidra> <result-file>
+gem analysis import <yara|capa|ghidra|floss> <result-file>
   --sample <registered-sha256>
   --analysis-id <unique-id>
   [--analyst <id>]
@@ -37,7 +37,13 @@ uses the same transactional validation and foreign-key checks as other evidence.
 
 ## YARA
 
-YARA accepts the GEM adapter envelope shown in
+YARA import is auto-detected:
+
+1. **yara-python structured JSON envelope** (existing GEM adapter schema v1, `tool: "yara"`).
+2. **Native yara-x / generic YARA JSON** containing a `matches` array (rule/namespace/tags/meta/strings instances when present).
+3. **Standard `yara -s -m` text output** (bounded line parsing; malformed lines recorded as diagnostics; no execution).
+
+The GEM adapter envelope example is
 [`../fixtures/adapters/yara-python-v1.json`](../fixtures/adapters/yara-python-v1.json):
 
 ```json
@@ -60,13 +66,11 @@ YARA accepts the GEM adapter envelope shown in
 }
 ```
 
-This envelope follows the structured fields exposed by `yara-python` Match,
-StringMatch, and StringMatchInstance objects. The adapter supports YARA 4.3.x
-through 4.x, requires adapter `schema_version: 1`, and accepts an empty `matches`
-array. It retains namespace, rule tags, typed rule metadata, string identifiers,
-file offsets, match lengths, and XOR keys. When offsets are absent, the rule
-match remains observable with an explicit location detail. Raw YARA CLI text is
-not accepted as it cannot reliably carry the same structured metadata.
+This envelope follows structured fields exposed by `yara-python` Match/StringMatch/StringMatchInstance.
+For the versioned envelope, the adapter supports YARA 4.3.x through 4.x and requires adapter `schema_version: 1`.
+It retains namespace, rule tags, typed rule metadata, string identifiers, file offsets, match lengths, and XOR keys.
+When offsets are absent, the rule match remains observable with an explicit location detail.
+For `yara -s -m` text, parsed rule/string offsets are imported as observations with bounded diagnostics for unparsed lines.
 
 ## capa
 
@@ -106,17 +110,25 @@ Import that generated bundle with `gem analysis import ghidra output.json
 `source.configuration.adapter = "gem-ghidra-export-v1"`. It verifies the bundle
 sample and analysis IDs against the command arguments.
 
+## FLOSS
+
+FLOSS import accepts Mandiant FLOSS JSON (`strings.static_strings`,
+`stack_strings`, `tight_strings`, `decoded_strings`). Each string is imported as
+an evidence `string` observation with extraction-method provenance
+(`static`/`stack`/`tight`/`decoded`), bounded counts, and offsets/encoding when
+present. Tool identifier is recorded as `floss`.
+
 ## Limits and interpretation
 
 - Tool result files default to the evidence import limit of 64 MiB.
 - Evidence v1 limits still apply, including 250,000 observations and 1,000
   locations per observation.
-- Tool matches are observations from the recorded tool, rules, and settings.
-  They are not promoted to verified facts or attribution claims.
-- Capability and rule metadata is retained as JSON attributes; raw reports are
+- Tool matches/strings are observations from the recorded tool output and
+  settings. They are not promoted to verified facts or attribution claims.
+- Capability/rule/string metadata is retained as JSON attributes; raw reports are
   referenced by their exact bundle hash and original path.
-- Tool versions outside the documented range fail with an explicit error.
-  Schema changes require an adapter version update and synthetic fixture tests.
+- Unsupported versions/shapes fail with an explicit error. Schema changes
+  require an adapter version update and synthetic fixture tests.
 
 ## Upstream format references
 
