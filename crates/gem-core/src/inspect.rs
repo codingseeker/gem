@@ -12,6 +12,7 @@ use crate::model::{
     Diagnostic, FileFormat, INSPECTION_SCHEMA_VERSION, InspectionOptions, InspectionReport,
 };
 use crate::pe;
+use crate::pe_triage::triage_pe_bytes;
 use crate::strings::{StringScanOptions, extract_strings};
 
 /// Inspect a file from disk.
@@ -87,11 +88,21 @@ pub fn inspect_bytes(
     }
 
     let mut pe_info = None;
+    let mut pe_triage = None;
     let mut elf_info = None;
     let mut architecture = None;
 
     match identification.format {
         FileFormat::Pe => {
+            pe_triage = triage_pe_bytes(bytes);
+            if let Some(triage) = &pe_triage {
+                for diagnostic in &triage.diagnostics {
+                    diagnostics.push(Diagnostic::warning(format!(
+                        "PE triage [{}]: {}",
+                        diagnostic.code, diagnostic.message
+                    )));
+                }
+            }
             if let Some(inspection) = pe::inspect(bytes, &mut diagnostics) {
                 architecture = Some(inspection.architecture);
                 pe_info = Some(inspection.info);
@@ -133,6 +144,7 @@ pub fn inspect_bytes(
         format: identification.format,
         architecture,
         pe: pe_info,
+        pe_triage,
         elf: elf_info,
         strings,
         diagnostics,

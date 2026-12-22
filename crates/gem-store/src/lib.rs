@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod compare;
+mod corpus;
 pub mod error;
 mod evidence;
 pub mod model;
@@ -15,12 +16,15 @@ mod registry;
 
 pub use error::StoreError;
 pub use model::{
-    ConfidenceCount, DEFAULT_MAX_EVIDENCE_FILE_SIZE, EvidenceImportOutcome,
+    CORPUS_SCHEMA_VERSION, ClusterProvenanceRef, ClusterSample, ConfidenceCount, CorpusCluster,
+    CorpusClusterQuery, CorpusClusterReport, CorpusCollectionStats, CorpusLead, CorpusPivotKind,
+    CorpusSampleRecord, CorpusStats, DEFAULT_MAX_EVIDENCE_FILE_SIZE, EvidenceImportOutcome,
     EvidenceVerificationSummary, ExportedAnalysis, FeatureMatchMode, FeatureSampleMatch,
     FeatureSearchQuery, FeatureSearchReport, ImportOutcome, ImportStatus, ObservationFilter,
-    ObservationSearchHit, ObservationSearchQuery, REGISTRY_SCHEMA_VERSION, SampleRecord,
-    SharedSamplePeer, SharedWithSampleReport, StatusCount, StoredAnalysis, StoredArtifact,
-    StoredObservation, StoredRelationship, ValueMatchMode, Verification,
+    ObservationSearchHit, ObservationSearchQuery, ProvenanceLinkOutcome, REGISTRY_SCHEMA_VERSION,
+    SampleRecord, SharedSamplePeer, SharedWithSampleReport, StatusCount, StoredAnalysis,
+    StoredArtifact, StoredCorpusProvenance, StoredObservation, StoredRelationship, ValueMatchMode,
+    Verification,
 };
 pub use paths::{
     SAMPLES_DIR, is_lower_hex_sha256, resolve_storage_path, storage_relative_path,

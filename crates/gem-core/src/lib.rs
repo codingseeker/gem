@@ -7,7 +7,9 @@
 #![forbid(unsafe_code)]
 
 pub mod adapters;
+pub mod archive;
 pub mod compare;
+pub mod corpus;
 pub mod elf;
 pub mod error;
 pub mod evidence;
@@ -19,10 +21,19 @@ pub mod model;
 pub mod normalize;
 pub mod pe;
 pub mod pe_layout;
+mod pe_ordinals;
+pub mod pe_triage;
 pub mod runtime;
 pub mod strings;
+pub mod vxug;
 
 pub use adapters::{ADAPTER_SCHEMA_VERSION, AdapterKind, AdapterOptions, adapt_tool_report};
+pub use archive::{
+    ArchiveBudget, ArchiveDiagnostic, ArchiveKind, ArchiveMember, ArchiveOptions, ArchivePasswords,
+    COMPRESSION_RATIO_THRESHOLD_BYTES, DEFAULT_MAX_ARCHIVE_DEPTH, DEFAULT_MAX_COMPRESSION_RATIO,
+    DEFAULT_MAX_ENTRIES, DEFAULT_MAX_ENTRY_SIZE, DEFAULT_MAX_TOTAL_UNCOMPRESSED,
+    VXUG_DEFAULT_PASSWORD, read_archive, sanitize_member_path,
+};
 pub use compare::{
     COMPARISON_SCHEMA_VERSION, ComparableObservation, ComparedSampleSummary,
     ComparisonMethodDescription, ComparisonOptions, ComparisonReport, ComparisonScope,
@@ -32,6 +43,7 @@ pub use compare::{
     SupportingEvidenceLink, UniqueFeatureEntry, compare_reports, compare_samples,
     sample_input_from_bundle, sample_input_from_report,
 };
+pub use corpus::{PePivots, compute_pe_pivots};
 pub use error::GemError;
 pub use evidence::{
     AnalysisEntity, ArtifactEntity, ArtifactKind, Confidence, EVIDENCE_SCHEMA_VERSION,
@@ -55,8 +67,19 @@ pub use normalize::{
 pub use pe_layout::{
     PE_LAYOUT_METHOD, PE_LAYOUT_SCHEMA_VERSION, PeLayoutAuditReport, audit_pe_layout,
 };
+pub use pe_triage::{
+    PeAnomaly, PeCertificateEntry, PeDelayImportDescriptor, PeDelayImportSymbol, PeDelayImports,
+    PeEntropy, PeOverlay, PeResourceLeaf, PeResourcePathElement, PeResourceSummary, PeRichEntry,
+    PeRichHeader, PeSectionEntropy, PeSecurityDirectory, PeTlsCallbacks, PeTriage,
+    PeTriageDiagnostic, triage_pe, triage_pe_bytes,
+};
 pub use runtime::{
     GDB_RUNTIME_SCHEMA_VERSION, RUNTIME_CORRELATION_SCHEMA_VERSION, RuntimeCorrelationReport,
     RuntimeImportOptions, adapt_gdb_report, correlate_runtime_evidence,
 };
 pub use strings::{StringScanOptions, extract_strings};
+pub use vxug::{
+    ArchiveChainEntry, CompanionReport, CorpusProvenance, VXUG_ORIGIN, VXUG_SOURCE,
+    VXUG_SOURCE_URL, VXUG_VERIFICATION_STATUS, VxugLocation, classify_vxug_path,
+    classify_vxug_relative, select_companion_reports,
+};

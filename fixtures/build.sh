@@ -12,6 +12,7 @@ gcc -O0 -g -c -o binaries/elf_x86_64_object.o src/elf_fixture.c
 cp binaries/elf_x86_64_executable binaries/elf_x86_64_stripped
 strip --strip-all binaries/elf_x86_64_stripped
 
+rm -f binaries/pe_*.exe
 python3 generate_pe_fixture.py
 
 printf 'fixtures generated in %s/binaries\n' "$PWD"

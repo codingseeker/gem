@@ -3,6 +3,7 @@
 mod analysis;
 mod cli;
 mod compare;
+mod corpus;
 mod evidence;
 mod native;
 mod output;
@@ -106,6 +107,7 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
         Command::Analysis(args) => analysis::run(args, &mut out)?,
         Command::Native(args) => native::run(args, &mut out)?,
         Command::Runtime(args) => runtime::run(args, &mut out)?,
+        Command::Corpus(args) => corpus::run(args, &mut out)?,
         Command::Compare(args) => compare::run(args, &mut out)?,
         Command::Query(args) => query::run(args, &mut out)?,
     };

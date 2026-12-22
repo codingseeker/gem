@@ -5,13 +5,15 @@
 //! file store. Both are linked only by the digest-derived storage path.
 
 use gem_core::{
-    ArtifactEntity, Confidence, EvidenceBundle, FeatureKind, MatchPrecision, MissingEvidenceItem,
-    NormalizedFeature, ObservationEntity, ObservationType, RelationshipEntity, SharedFeatureMatch,
-    SourceProvenance, SupportingEvidenceLink, VerificationStatus,
+    ArchiveChainEntry, ArtifactEntity, CompanionReport, Confidence, EvidenceBundle, FeatureKind,
+    MatchPrecision, MissingEvidenceItem, NormalizedFeature, ObservationEntity, ObservationType,
+    PePivots, RelationshipEntity, SharedFeatureMatch, SourceProvenance, SupportingEvidenceLink,
+    VerificationStatus,
 };
 use serde::{Deserialize, Serialize};
 
 pub const REGISTRY_SCHEMA_VERSION: u32 = 1;
+pub const CORPUS_SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_MAX_EVIDENCE_FILE_SIZE: u64 = 64 * 1024 * 1024;
 
 /// Metadata recorded for one registered sample.
@@ -253,5 +255,174 @@ pub struct SharedWithSampleReport {
     pub compared_sample_count: usize,
     pub peers: Vec<SharedSamplePeer>,
     pub target_missing_evidence: Vec<MissingEvidenceItem>,
+    pub non_conclusions: Vec<String>,
+}
+
+/// Provenance row for one sample occurrence in a local VX-Underground corpus.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredCorpusProvenance {
+    pub provenance_id: i64,
+    pub sample_sha256: String,
+    pub source: String,
+    pub source_url: String,
+    pub origin: String,
+    pub collection: String,
+    pub folder_label: String,
+    pub verification_status: String,
+    pub archive_chain: Vec<ArchiveChainEntry>,
+    pub companion_reports: Vec<CompanionReport>,
+    pub ingested_at_unix: i64,
+}
+
+/// Outcome of linking one provenance record to a deduplicated sample.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProvenanceLinkOutcome {
+    pub created: bool,
+    pub record: StoredCorpusProvenance,
+    pub total_links_for_sample: u64,
+    pub distinct_collections_for_sample: u64,
+    pub distinct_folder_labels_for_sample: u64,
+}
+
+/// A stored sample together with its corpus provenance links.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorpusSampleRecord {
+    pub sample: SampleRecord,
+    pub provenance: Vec<StoredCorpusProvenance>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorpusCollectionStats {
+    pub collection: String,
+    pub provenance_records: u64,
+    pub unique_samples: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorpusStats {
+    pub schema_version: u32,
+    pub source_filter: Option<String>,
+    pub collection_filter: Option<String>,
+    pub provenance_records: u64,
+    pub unique_samples: u64,
+    pub pe_samples: u64,
+    pub elf_samples: u64,
+    pub companion_report_references: u64,
+    pub cross_collection_samples: u64,
+    pub cross_label_samples: u64,
+    pub collections: Vec<CorpusCollectionStats>,
+    pub folder_labels: Vec<String>,
+}
+
+/// Exact pivot families supported by corpus clustering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CorpusPivotKind {
+    Imphash,
+    RichHash,
+    SectionSha256,
+    OverlaySha256,
+    ResourceSha256,
+    NormalizedImports,
+}
+
+impl CorpusPivotKind {
+    pub const ALL: [Self; 6] = [
+        Self::Imphash,
+        Self::RichHash,
+        Self::SectionSha256,
+        Self::OverlaySha256,
+        Self::ResourceSha256,
+        Self::NormalizedImports,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Imphash => "imphash",
+            Self::RichHash => "rich_hash",
+            Self::SectionSha256 => "section_sha256",
+            Self::OverlaySha256 => "overlay_sha256",
+            Self::ResourceSha256 => "resource_sha256",
+            Self::NormalizedImports => "normalized_imports",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CorpusClusterQuery {
+    pub source: Option<String>,
+    pub collection: Option<String>,
+    pub pivots: Vec<CorpusPivotKind>,
+    pub min_size: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClusterProvenanceRef {
+    pub source: String,
+    pub source_url: String,
+    pub origin: String,
+    pub collection: String,
+    pub folder_label: String,
+    pub verification_status: String,
+    pub archive_chain: Vec<ArchiveChainEntry>,
+    pub companion_reports: Vec<CompanionReport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClusterSample {
+    pub sha256: String,
+    pub size_bytes: u64,
+    pub format: String,
+    pub provenance: Vec<ClusterProvenanceRef>,
+    pub collections: Vec<String>,
+    pub folder_labels: Vec<String>,
+    pub companion_reports: Vec<CompanionReport>,
+    pub evidence: PePivots,
+}
+
+/// One exact-pivot sample cluster.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorpusCluster {
+    pub pivot: String,
+    pub value: String,
+    pub evidence_count: u64,
+    pub samples: Vec<ClusterSample>,
+    pub collections: Vec<String>,
+    pub folder_labels: Vec<String>,
+    pub companion_reports: Vec<CompanionReport>,
+    pub cross_label_collision: bool,
+    pub cross_collection_overlap: bool,
+    pub lead: bool,
+    pub gaps: Vec<String>,
+    pub non_conclusions: Vec<String>,
+}
+
+/// Investigative lead surfaced by a cross-label or identical-SHA overlap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorpusLead {
+    pub kind: String,
+    pub pivot: Option<String>,
+    pub value: Option<String>,
+    pub sha256: Option<String>,
+    pub evidence_count: u64,
+    pub sample_sha256s: Vec<String>,
+    pub collections: Vec<String>,
+    pub folder_labels: Vec<String>,
+    pub companion_reports: Vec<CompanionReport>,
+    pub lead: bool,
+    pub gaps: Vec<String>,
+    pub non_conclusions: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorpusClusterReport {
+    pub schema_version: u32,
+    pub by: Vec<String>,
+    pub min_size: usize,
+    pub source_filter: Option<String>,
+    pub collection_filter: Option<String>,
+    pub clusters: Vec<CorpusCluster>,
+    pub cross_label_collisions: Vec<CorpusLead>,
+    pub identical_sha_overlaps: Vec<CorpusLead>,
     pub non_conclusions: Vec<String>,
 }

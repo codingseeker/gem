@@ -24,7 +24,7 @@ use crate::paths::{
 pub const DATABASE_FILENAME: &str = "registry.sqlite3";
 
 /// Schema version stored in SQLite's `user_version` pragma.
-pub const DB_SCHEMA_VERSION: i64 = 2;
+pub const DB_SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE samples (
@@ -101,7 +101,32 @@ impl Registry {
         ensure_directory(&self.root)?;
         ensure_directory(&self.root.join(SAMPLES_DIR))?;
         let bytes = read_source(source, options.max_file_size)?;
-        let report = gem_core::inspect_bytes(&bytes, &source.display().to_string(), options)?;
+        self.import_bytes(&bytes, Some(&source.display().to_string()), options)
+    }
+
+    /// Import already-buffered bytes directly into the content-addressed store.
+    ///
+    /// This is used for archive members without ever writing an archive-supplied
+    /// filename to disk. The same bounded buffer is inspected, hashed, and
+    /// stored so recorded metadata always describes the stored bytes.
+    pub fn import_bytes(
+        &mut self,
+        bytes: &[u8],
+        original_path: Option<&str>,
+        options: &InspectionOptions,
+    ) -> Result<ImportOutcome, StoreError> {
+        options.validate()?;
+        ensure_directory(&self.root)?;
+        ensure_directory(&self.root.join(SAMPLES_DIR))?;
+        let display_path = original_path.unwrap_or("<memory>");
+        if bytes.len() as u64 > options.max_file_size {
+            return Err(StoreError::FileTooLarge {
+                path: display_path.to_string(),
+                size: bytes.len() as u64,
+                limit: options.max_file_size,
+            });
+        }
+        let report = gem_core::inspect_bytes(bytes, display_path, options)?;
 
         let sha256 = report.sha256;
         let relative = storage_relative_string(&sha256)?;
@@ -115,7 +140,7 @@ impl Registry {
             });
         }
 
-        let created = store_bytes(&self.root, &relative, &bytes)?;
+        let created = store_bytes(&self.root, &relative, bytes)?;
         if !created {
             // A file from an interrupted import may already exist without a row.
             verify_file(&destination, &sha256, bytes.len() as u64).map_err(|problems| {
@@ -145,11 +170,10 @@ impl Registry {
                 })
             }),
             storage_path: relative,
-            original_path: Some(source.display().to_string()),
+            original_path: original_path.map(str::to_string),
             imported_at_unix: now_unix(),
         };
 
-        let size_bytes = i64::try_from(sample.size_bytes).unwrap_or(i64::MAX);
         let transaction = self.connection.transaction()?;
         let insert_result = transaction.execute(
             "INSERT INTO samples \
@@ -158,7 +182,7 @@ impl Registry {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 sample.sha256,
-                size_bytes,
+                sample.size_bytes,
                 sample.format,
                 sample.architecture,
                 sample.bits.map(i64::from),
@@ -197,6 +221,27 @@ impl Registry {
                 }
             }
         }
+    }
+
+    /// Read a registered sample's stored bytes after verifying its integrity.
+    pub fn read_sample_bytes(
+        &self,
+        sha256: &str,
+        max_file_size: u64,
+    ) -> Result<Vec<u8>, StoreError> {
+        validate_sha256(sha256)?;
+        let sample = self.find(sha256)?.ok_or_else(|| StoreError::NotFound {
+            sha256: sha256.to_string(),
+        })?;
+        let verification = self.verify_record(&sample)?;
+        if !verification.intact {
+            return Err(StoreError::Integrity {
+                sha256: sample.sha256.clone(),
+                detail: verification.problems.join("; "),
+            });
+        }
+        let path = resolve_storage_path(&self.root, &sample.storage_path)?;
+        read_source(&path, max_file_size)
     }
 
     /// Look up a sample by digest.
@@ -276,6 +321,9 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         }
         if version < 2 {
             transaction.execute_batch(crate::evidence::SCHEMA_V2)?;
+        }
+        if version < 3 {
+            transaction.execute_batch(crate::corpus::SCHEMA_V3)?;
         }
         transaction.pragma_update(None, "user_version", DB_SCHEMA_VERSION)?;
         transaction.commit()?;

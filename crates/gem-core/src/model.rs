@@ -292,7 +292,7 @@ pub struct StringExtraction {
     pub entries: Vec<ExtractedString>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InspectionReport {
     pub schema_version: u32,
     /// Path exactly as supplied by the caller.
@@ -303,6 +303,9 @@ pub struct InspectionReport {
     pub format: FileFormat,
     pub architecture: Option<Architecture>,
     pub pe: Option<PeInfo>,
+    /// Raw-byte PE triage; populated for identifiable PE inputs even when the
+    /// full parser rejects the image.
+    pub pe_triage: Option<crate::pe_triage::PeTriage>,
     pub elf: Option<ElfInfo>,
     pub strings: Option<StringExtraction>,
     pub diagnostics: Vec<Diagnostic>,

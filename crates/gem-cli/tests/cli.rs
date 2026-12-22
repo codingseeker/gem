@@ -52,8 +52,65 @@ fn inspect_pe_as_json() {
     assert_eq!(json["pe"]["exports"][0]["name"], "gem_fixture_export");
     assert_eq!(json["pe"]["entry_point"]["file_offset"], 1024);
     assert_eq!(json["pe"]["sections"][0]["name"], ".text");
+    assert_eq!(
+        json["pe_triage"]["imphash"],
+        "0fbf8822bc0d6f9905c87f1296c3b22f"
+    );
+    assert_eq!(json["pe_triage"]["overlay"]["offset"], 2048);
+    assert_eq!(json["pe_triage"]["overlay"]["size"], 22);
+    assert_eq!(
+        json["pe_triage"]["overlay"]["classification"],
+        "unaccounted"
+    );
+    assert_eq!(json["pe_triage"]["entropy"]["sections"][0]["name"], ".text");
     assert_eq!(json["elf"], Value::Null);
+    assert_eq!(json["pe_triage"]["rich_header"], Value::Null);
     assert_eq!(json["diagnostics"], Value::Array(Vec::new()));
+}
+
+#[test]
+fn inspect_pe_triage_json_covers_rich_tls_and_security_metadata() {
+    let rich_output = gem_with_path("inspect", &fixture("pe_rich_valid.exe"), &["--json"]);
+    let rich = stdout_json(&rich_output);
+    assert_eq!(rich["pe_triage"]["rich_header"]["checksum_valid"], true);
+    assert_eq!(
+        rich["pe_triage"]["rich_header"]["entries"][0]["product_id"],
+        256
+    );
+    assert_eq!(
+        rich["pe_triage"]["rich_header"]["entries"][0]["build_id"],
+        40219
+    );
+    assert_eq!(
+        rich["pe_triage"]["rich_header"]["rich_hash_md5"],
+        "bd69d65af00b7adca65e85a54d7b425c"
+    );
+
+    let tls_output = gem_with_path("inspect", &fixture("pe_tls_delay.exe"), &["--json"]);
+    let tls = stdout_json(&tls_output);
+    assert_eq!(
+        tls["pe_triage"]["tls_callbacks"]["callbacks"],
+        serde_json::json!([0x1_4000_1040_u64, 0x1_4000_1050_u64])
+    );
+    assert_eq!(
+        tls["pe_triage"]["delay_imports"]["descriptors"][0]["dll_name"],
+        "WS2_32.dll"
+    );
+
+    let security_output = gem_with_path(
+        "inspect",
+        &fixture("pe_security_directory.exe"),
+        &["--json"],
+    );
+    let security = stdout_json(&security_output);
+    assert_eq!(
+        security["pe_triage"]["security_directory"]["parsed_metadata_only"],
+        true
+    );
+    assert_eq!(
+        security["pe_triage"]["overlay"]["classification"],
+        "security_directory"
+    );
 }
 
 #[test]

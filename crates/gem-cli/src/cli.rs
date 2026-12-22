@@ -4,8 +4,10 @@ use std::path::PathBuf;
 
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use gem_core::{
-    Confidence, DEFAULT_MAX_FILE_SIZE, DEFAULT_MAX_STRING_LENGTH, DEFAULT_MAX_STRINGS,
-    DEFAULT_MIN_STRING_LENGTH, FeatureKind, ObservationType, VerificationStatus,
+    Confidence, DEFAULT_MAX_ARCHIVE_DEPTH, DEFAULT_MAX_COMPRESSION_RATIO, DEFAULT_MAX_ENTRIES,
+    DEFAULT_MAX_ENTRY_SIZE, DEFAULT_MAX_FILE_SIZE, DEFAULT_MAX_STRING_LENGTH, DEFAULT_MAX_STRINGS,
+    DEFAULT_MAX_TOTAL_UNCOMPRESSED, DEFAULT_MIN_STRING_LENGTH, FeatureKind, ObservationType,
+    VerificationStatus,
 };
 use gem_store::{DEFAULT_MAX_EVIDENCE_FILE_SIZE, FeatureMatchMode, ValueMatchMode};
 
@@ -43,6 +45,8 @@ pub(crate) enum Command {
     Native(NativeArgs),
     /// Import manually collected GDB runtime evidence and correlate it.
     Runtime(RuntimeArgs),
+    /// Ingest, query, and cluster local VX-Underground corpus archives.
+    Corpus(CorpusArgs),
     Compare(CompareArgs),
     Query(QueryArgs),
 }
@@ -556,6 +560,155 @@ impl From<ConfidenceArg> for Confidence {
             ConfidenceArg::Uncertain => Self::Uncertain,
         }
     }
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CorpusArgs {
+    #[arg(long, global = true)]
+    pub(crate) data_dir: Option<PathBuf>,
+
+    #[command(subcommand)]
+    pub(crate) action: CorpusCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum CorpusCommand {
+    /// Import a local VX-Underground directory tree or archive.
+    Import(CorpusImportArgs),
+    /// Summarize stored corpus provenance.
+    Stats(CorpusStatsArgs),
+    /// Cluster corpus samples by exact PE pivots.
+    Cluster(CorpusClusterArgs),
+    /// Show stored provenance for one sample SHA-256.
+    Provenance(CorpusProvenanceArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CorpusImportArgs {
+    #[command(subcommand)]
+    pub(crate) source: CorpusImportSource,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum CorpusImportSource {
+    /// Import a local VX-Underground archive tree without network access.
+    Vxug(CorpusImportVxugArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CorpusImportVxugArgs {
+    /// Local directory tree or archive file to scan.
+    pub(crate) path: PathBuf,
+
+    /// Read an explicit archive password from this environment variable.
+    #[arg(long)]
+    pub(crate) archive_password_env: Option<String>,
+
+    /// Explicit archive password value (never logged or persisted).
+    #[arg(long)]
+    pub(crate) archive_password: Option<String>,
+
+    /// Explicitly allow trying the conventional VX-Underground password.
+    #[arg(long)]
+    pub(crate) vxug_default_password: bool,
+
+    /// Comma-separated binary formats to import (pe,elf).
+    #[arg(long, default_value = "pe,elf")]
+    pub(crate) formats: String,
+
+    /// Compute and include PE pivot inspection details per sample.
+    #[arg(long)]
+    pub(crate) inspect: bool,
+
+    /// Maximum nested archive depth (top-level archive is depth 1).
+    #[arg(long, default_value_t = DEFAULT_MAX_ARCHIVE_DEPTH)]
+    pub(crate) max_archive_depth: u32,
+
+    /// Maximum number of archive entries inspected across one run.
+    #[arg(long, default_value_t = DEFAULT_MAX_ENTRIES)]
+    pub(crate) max_entries: usize,
+
+    /// Maximum loose file size in bytes.
+    #[arg(long, default_value_t = DEFAULT_MAX_ENTRY_SIZE)]
+    pub(crate) max_file_size: u64,
+
+    /// Maximum archive member size in bytes (defaults to --max-file-size).
+    #[arg(long)]
+    pub(crate) max_entry_size: Option<u64>,
+
+    /// Maximum uncompressed bytes across one import run.
+    #[arg(long, default_value_t = DEFAULT_MAX_TOTAL_UNCOMPRESSED)]
+    pub(crate) max_total_uncompressed: u64,
+
+    /// Maximum uncompressed/compressed ratio for entries over 1 MiB.
+    #[arg(long, default_value_t = DEFAULT_MAX_COMPRESSION_RATIO)]
+    pub(crate) max_compression_ratio: u64,
+
+    /// Scan and report without writing samples or provenance.
+    #[arg(long)]
+    pub(crate) dry_run: bool,
+
+    /// Corpus source layout name (currently vx-underground).
+    #[arg(long, default_value = "vx-underground")]
+    pub(crate) source: String,
+
+    /// Emit the import summary as JSON.
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CorpusStatsArgs {
+    #[arg(long)]
+    pub(crate) source: Option<String>,
+
+    #[arg(long)]
+    pub(crate) collection: Option<String>,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CorpusClusterArgs {
+    #[arg(long, value_enum, default_value_t = CorpusByArg::All)]
+    pub(crate) by: CorpusByArg,
+
+    #[arg(long, default_value_t = 2)]
+    pub(crate) min_size: usize,
+
+    #[arg(long)]
+    pub(crate) source: Option<String>,
+
+    #[arg(long)]
+    pub(crate) collection: Option<String>,
+
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum CorpusByArg {
+    Imphash,
+    #[value(name = "rich_hash", alias = "rich-hash")]
+    RichHash,
+    #[value(name = "section_sha256", alias = "section-sha256")]
+    SectionSha256,
+    #[value(name = "overlay_sha256", alias = "overlay-sha256")]
+    OverlaySha256,
+    #[value(name = "resource_sha256", alias = "resource-sha256")]
+    ResourceSha256,
+    #[value(name = "normalized_imports", alias = "normalized-imports")]
+    NormalizedImports,
+    All,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CorpusProvenanceArgs {
+    pub(crate) sha256: String,
+
+    #[arg(long)]
+    pub(crate) json: bool,
 }
 
 #[derive(Debug, Args)]
