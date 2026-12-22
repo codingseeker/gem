@@ -519,11 +519,18 @@ fn migrates_v3_database_to_v4_preserving_data() {
         let connection = Connection::open(&database).expect("open raw database");
         connection
             .execute_batch(
-                "DROP INDEX idx_observations_sample_custom_type;
-                 DROP INDEX idx_observations_analysis_custom_type;
-                 DROP INDEX idx_observations_type_normalized;
-                 DROP INDEX idx_observations_custom_normalized;
-                 DROP INDEX idx_corpus_provenance_collection_label;
+                "DROP INDEX IF EXISTS idx_observations_sample_custom_type;
+                 DROP INDEX IF EXISTS idx_observations_analysis_custom_type;
+                 DROP INDEX IF EXISTS idx_observations_type_normalized;
+                 DROP INDEX IF EXISTS idx_observations_custom_normalized;
+                 DROP INDEX IF EXISTS idx_corpus_provenance_collection_label;
+                 DROP INDEX IF EXISTS idx_sample_tags_tag;
+                 DROP INDEX IF EXISTS idx_sample_notes_sample;
+                 DROP INDEX IF EXISTS idx_case_samples_sample;
+                 DROP TABLE IF EXISTS case_samples;
+                 DROP TABLE IF EXISTS cases;
+                 DROP TABLE IF EXISTS sample_notes;
+                 DROP TABLE IF EXISTS sample_tags;
                  PRAGMA user_version = 3;",
             )
             .expect("simulate v3 database");
@@ -551,6 +558,134 @@ fn migrates_v3_database_to_v4_preserving_data() {
         )
         .expect("count indexes");
     assert_eq!(index_count, 2);
+    let v6_tables: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('sample_tags','sample_notes','cases','case_samples')",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count v6 tables");
+    assert_eq!(v6_tables, 4);
+}
+
+#[test]
+fn migrates_v5_database_to_v6_adds_workspace_tables() {
+    let dir = TempDir::new("migrate-v5-v6");
+    let database = dir.path().join("registry.sqlite3");
+    {
+        let connection = Connection::open(&database).expect("create database");
+        connection
+            .execute_batch(
+                "PRAGMA foreign_keys = ON;
+                 CREATE TABLE samples (
+                     sha256 TEXT PRIMARY KEY,
+                     size_bytes INTEGER NOT NULL,
+                     first_seen_at INTEGER NOT NULL,
+                     storage_path TEXT NOT NULL,
+                     original_name TEXT,
+                     source_path TEXT
+                 ) STRICT;
+                 CREATE TABLE corpus_provenance (
+                     provenance_id INTEGER PRIMARY KEY,
+                     sample_sha256 TEXT NOT NULL REFERENCES samples(sha256) ON DELETE RESTRICT,
+                     source TEXT NOT NULL,
+                     source_url TEXT NOT NULL,
+                     origin TEXT NOT NULL,
+                     collection TEXT NOT NULL,
+                     folder_label TEXT NOT NULL,
+                     relative_path TEXT NOT NULL,
+                     archive_member TEXT,
+                     archive_sha256 TEXT,
+                     recorded_at_unix INTEGER NOT NULL,
+                     verification_status TEXT NOT NULL
+                 ) STRICT;
+                 CREATE TABLE analyses (
+                     analysis_id TEXT PRIMARY KEY,
+                     sample_sha256 TEXT NOT NULL REFERENCES samples(sha256) ON DELETE RESTRICT,
+                     tool_name TEXT NOT NULL,
+                     tool_version TEXT,
+                     schema_version INTEGER NOT NULL,
+                     created_at_unix INTEGER NOT NULL,
+                     method TEXT NOT NULL,
+                     configuration_json TEXT NOT NULL
+                 ) STRICT;
+                 CREATE TABLE artifacts (
+                     artifact_id TEXT PRIMARY KEY,
+                     sample_sha256 TEXT NOT NULL REFERENCES samples(sha256) ON DELETE RESTRICT,
+                     analysis_id TEXT NOT NULL REFERENCES analyses(analysis_id) ON DELETE CASCADE,
+                     artifact_type TEXT NOT NULL,
+                     value TEXT NOT NULL,
+                     normalized_value TEXT,
+                     attributes_json TEXT NOT NULL
+                 ) STRICT;
+                 CREATE TABLE observations (
+                     observation_id TEXT PRIMARY KEY,
+                     sample_sha256 TEXT REFERENCES samples(sha256) ON DELETE RESTRICT,
+                     analysis_id TEXT NOT NULL REFERENCES analyses(analysis_id) ON DELETE CASCADE,
+                     observation_type TEXT NOT NULL,
+                     custom_type TEXT,
+                     value TEXT NOT NULL,
+                     raw_value TEXT,
+                     normalized_value TEXT,
+                     attributes_json TEXT NOT NULL,
+                     confidence TEXT NOT NULL,
+                     verification_status TEXT NOT NULL,
+                     limitations_json TEXT NOT NULL,
+                     provenance_rule_id TEXT,
+                     provenance_rule_name TEXT,
+                     provenance_source_ref TEXT,
+                     provenance_note TEXT
+                 ) STRICT;
+                 CREATE TABLE observation_locations (
+                     observation_id TEXT NOT NULL REFERENCES observations(observation_id) ON DELETE CASCADE,
+                     ordinal INTEGER NOT NULL,
+                     file_offset INTEGER,
+                     virtual_address INTEGER,
+                     section_name TEXT,
+                     symbol_name TEXT,
+                     size INTEGER,
+                     detail TEXT,
+                     PRIMARY KEY (observation_id, ordinal)
+                 ) STRICT;
+                 CREATE TABLE relationships (
+                     relationship_id TEXT PRIMARY KEY,
+                     source_sample_sha256 TEXT NOT NULL REFERENCES samples(sha256) ON DELETE RESTRICT,
+                     target_sample_sha256 TEXT NOT NULL REFERENCES samples(sha256) ON DELETE RESTRICT,
+                     relationship_type TEXT NOT NULL,
+                     confidence TEXT NOT NULL,
+                     rationale TEXT NOT NULL,
+                     created_by TEXT NOT NULL,
+                     created_at_unix INTEGER NOT NULL
+                 ) STRICT;
+                 CREATE TABLE relationship_evidence (
+                     relationship_id TEXT NOT NULL REFERENCES relationships(relationship_id) ON DELETE CASCADE,
+                     ordinal INTEGER NOT NULL,
+                     observation_id TEXT REFERENCES observations(observation_id) ON DELETE RESTRICT,
+                     artifact_id TEXT REFERENCES artifacts(artifact_id) ON DELETE RESTRICT,
+                     note TEXT,
+                     PRIMARY KEY (relationship_id, ordinal)
+                 ) STRICT;
+                 CREATE INDEX idx_observations_sample_custom_type ON observations(sample_sha256, custom_type);
+                 CREATE INDEX idx_observations_analysis_custom_type ON observations(analysis_id, custom_type);
+                 CREATE INDEX idx_observations_type_normalized ON observations(observation_type, normalized_value);
+                 CREATE INDEX idx_observations_custom_normalized ON observations(custom_type, normalized_value);
+                 CREATE INDEX idx_corpus_provenance_collection_label ON corpus_provenance(collection, folder_label);
+                 PRAGMA user_version = 5;",
+            )
+            .expect("simulate v5 database");
+    }
+    let _registry = Registry::open(dir.path()).expect("migrate v5 to v6");
+    let connection = Connection::open(&database).expect("reopen");
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .expect("ver");
+    assert_eq!(version, DB_SCHEMA_VERSION);
+    let tables: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('sample_tags','sample_notes','cases','case_samples')",
+        [],
+        |row| row.get(0),
+    ).expect("count");
+    assert_eq!(tables, 4);
 }
 
 #[test]

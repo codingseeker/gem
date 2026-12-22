@@ -10,7 +10,10 @@ use gem_core::{
     InspectionReport, IocEntry, IocReport, PeAnomaly, PeOverlay, PeTriage, TlshSection,
     TlshUnavailable, extract_iocs_from_strings, inspect_bytes, inspect_file,
 };
-use gem_store::{Registry, SampleRecord, StoreError, StoredCorpusProvenance, TlshNeighbor};
+use gem_store::{
+    Registry, SampleRecord, SampleWorkspaceSummary, StoreError, StoredCorpusProvenance,
+    TlshNeighbor,
+};
 use serde::Serialize;
 use serde_json::json;
 
@@ -185,6 +188,7 @@ struct TriageReport {
     imports: NotableImports,
     iocs: IocSummary,
     correlation: StoreCorrelation,
+    workspace: Option<SampleWorkspaceSummary>,
     diagnostics: Vec<String>,
     stored: Option<StoreImportInfo>,
     non_conclusions: Vec<String>,
@@ -526,7 +530,7 @@ pub(crate) fn run_triage(
     let path_display = args.path.display().to_string();
 
     let mut stored_info: Option<StoreImportInfo> = None;
-    let (report, correlation) = if args.store {
+    let (report, correlation, workspace) = if args.store {
         let mut registry = Registry::open(&root)?;
         let outcome = registry.import_file(&args.path, &options)?;
         let stored_sha = outcome.sample.sha256.clone();
@@ -547,6 +551,7 @@ pub(crate) fn run_triage(
             false
         };
         let correlation = correlation_from_registry(&registry, &report)?;
+        let workspace = registry.sample_workspace_summary(&report.sha256).ok();
         let data_root = registry.root().display().to_string();
         stored_info = Some(StoreImportInfo {
             data_root,
@@ -557,22 +562,27 @@ pub(crate) fn run_triage(
             analysis_id,
             evidence_recorded,
         });
-        (report, correlation)
+        (report, correlation, workspace)
     } else {
         let report = inspect_file(&args.path, &options)?;
-        let correlation = match Registry::open_read_only(&root)? {
-            Some(registry) => correlation_from_registry(&registry, &report)?,
-            None => unavailable_correlation(),
+        let (correlation, workspace) = match Registry::open_read_only(&root)? {
+            Some(registry) => {
+                let correlation = correlation_from_registry(&registry, &report)?;
+                let workspace = registry.sample_workspace_summary(&report.sha256).ok();
+                (correlation, workspace)
+            }
+            None => (unavailable_correlation(), None),
         };
-        (report, correlation)
+        (report, correlation, workspace)
     };
 
-    finish_triage(report, correlation, stored_info, args.json, out)
+    finish_triage(report, correlation, workspace, stored_info, args.json, out)
 }
 
 fn finish_triage(
     report: InspectionReport,
     correlation: StoreCorrelation,
+    workspace: Option<SampleWorkspaceSummary>,
     stored: Option<StoreImportInfo>,
     json_output: bool,
     out: &mut impl Write,
@@ -603,6 +613,7 @@ fn finish_triage(
         imports: build_imports(&report),
         iocs: ioc_summary,
         correlation,
+        workspace,
         diagnostics: report
             .diagnostics
             .iter()
@@ -911,6 +922,33 @@ fn print_triage(report: &TriageReport, out: &mut impl Write) -> io::Result<()> {
                 "      distance={} sha256={} tlsh={}",
                 neighbor.distance, neighbor.sha256, neighbor.tlsh
             )?;
+        }
+    }
+
+    writeln!(out, "  workspace:")?;
+    match &report.workspace {
+        Some(ws) => {
+            if ws.tags.is_empty() {
+                writeln!(out, "    tags: (none)")?;
+            } else {
+                writeln!(out, "    tags: {}", ws.tags.join(", "))?;
+            }
+            if ws.case_ids.is_empty() {
+                writeln!(out, "    cases: (none)")?;
+            } else {
+                writeln!(out, "    cases: {}", ws.case_ids.join(", "))?;
+            }
+            if ws.notes.is_empty() {
+                writeln!(out, "    notes: (none)")?;
+            } else {
+                writeln!(out, "    notes: {}", ws.notes.len())?;
+                for n in &ws.notes {
+                    writeln!(out, "      - [{}] {}", n.note_id, n.body.replace('\n', " "))?;
+                }
+            }
+        }
+        None => {
+            writeln!(out, "    (unavailable)")?;
         }
     }
 

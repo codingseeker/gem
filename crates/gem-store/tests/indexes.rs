@@ -95,4 +95,30 @@ fn correlation_indexes_are_used() {
         sample_tlsh.contains("idx_observations_sample_custom_type"),
         "plan: {sample_tlsh}"
     );
+
+    let tag_lookup = plan(&db, "SELECT sample_sha256 FROM sample_tags WHERE tag='apt'").join(" ");
+    assert!(
+        tag_lookup.contains("idx_sample_tags_tag"),
+        "plan: {tag_lookup}"
+    );
+
+    let note_lookup = plan(
+        &db,
+        "SELECT note_id FROM sample_notes WHERE sample_sha256='abc'",
+    )
+    .join(" ");
+    assert!(
+        note_lookup.contains("idx_sample_notes_sample"),
+        "plan: {note_lookup}"
+    );
+
+    let case_lookup = plan(
+        &db,
+        "SELECT case_id FROM case_samples WHERE sample_sha256='abc'",
+    )
+    .join(" ");
+    assert!(
+        case_lookup.contains("idx_case_samples_sample"),
+        "plan: {case_lookup}"
+    );
 }

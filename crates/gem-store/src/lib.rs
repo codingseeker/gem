@@ -13,6 +13,7 @@ mod evidence;
 pub mod model;
 pub mod paths;
 mod registry;
+mod workspace;
 
 pub use error::StoreError;
 pub use model::{
@@ -32,3 +33,6 @@ pub use paths::{
     storage_relative_string, validate_sha256,
 };
 pub use registry::{DATABASE_FILENAME, DB_SCHEMA_VERSION, Registry, read_analysis_result};
+pub use workspace::{
+    CaseRecord, GcReport, NoteRecord, RemoveSampleResult, SampleWorkspaceSummary, TagRecord,
+};

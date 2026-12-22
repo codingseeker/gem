@@ -1,7 +1,7 @@
 //! Sample registry command handlers.
 
 use std::error::Error;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -10,7 +10,8 @@ use gem_store::{ImportStatus, REGISTRY_SCHEMA_VERSION, Registry, SampleRecord, S
 use serde_json::{Value, json};
 
 use crate::cli::{
-    SampleArgs, SampleCommand, SampleImportArgs, SampleListArgs, SampleShowArgs, SampleVerifyArgs,
+    SampleArgs, SampleCommand, SampleExportArgs, SampleImportArgs, SampleListArgs,
+    SampleRemoveArgs, SampleShowArgs, SampleVerifyArgs,
 };
 
 pub(crate) fn run(args: SampleArgs, out: &mut impl Write) -> Result<ExitCode, Box<dyn Error>> {
@@ -20,6 +21,8 @@ pub(crate) fn run(args: SampleArgs, out: &mut impl Write) -> Result<ExitCode, Bo
         SampleCommand::List(list) => run_list(&root, list, out),
         SampleCommand::Show(show) => run_show(&root, show, out),
         SampleCommand::Verify(verify) => run_verify(&root, verify, out),
+        SampleCommand::Export(export) => run_export(&root, export, out),
+        SampleCommand::Remove(remove) => run_remove(&root, remove, out),
     }
 }
 
@@ -231,4 +234,152 @@ pub(crate) fn resolve_data_root(explicit: Option<PathBuf>) -> PathBuf {
         return PathBuf::from(home).join(".local/share/gem");
     }
     PathBuf::from("data")
+}
+
+fn run_remove(
+    root: &Path,
+    args: SampleRemoveArgs,
+    out: &mut impl Write,
+) -> Result<ExitCode, Box<dyn Error>> {
+    let mut registry = Registry::open(root)?;
+    let result = registry.remove_sample(&args.sha256, args.purge_blob)?;
+    if args.json {
+        write_json(
+            out,
+            &json!({"schema_version": REGISTRY_SCHEMA_VERSION, "data_root": root_display(&registry), "result": result}),
+        )?;
+    } else {
+        writeln!(
+            out,
+            "removed {}  blob_removed={}",
+            result.sha256, result.blob_removed
+        )?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_export(
+    root: &Path,
+    args: SampleExportArgs,
+    out: &mut impl Write,
+) -> Result<ExitCode, Box<dyn Error>> {
+    if args.zip == args.raw {
+        return Err("choose exactly one of --zip or --raw".into());
+    }
+    let registry = Registry::open(root)?;
+    let sample = registry
+        .find(&args.sha256)?
+        .ok_or_else(|| StoreError::NotFound {
+            sha256: args.sha256.clone(),
+        })?;
+    let verification = registry.verify(&args.sha256)?;
+    if !verification.intact {
+        return Err(format!(
+            "refusing export: CAS verification failed for {}",
+            args.sha256
+        )
+        .into());
+    }
+    let src = gem_store::resolve_storage_path(registry.root(), &sample.storage_path)?;
+    let meta = std::fs::symlink_metadata(&src)?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("refusing to export: CAS object is not a regular file".into());
+    }
+    let out_meta = std::fs::symlink_metadata(&args.output);
+    match out_meta {
+        Ok(m) => {
+            if m.file_type().is_symlink() {
+                return Err("refusing to write output: path is a symlink".into());
+            }
+            if !args.force {
+                return Err("refusing to overwrite existing output (use --force)".into());
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    if let Some(parent) = args.output.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&src)?.read_to_end(&mut bytes)?;
+    let actual = gem_core::sha256_hex(&bytes);
+    if actual != args.sha256 {
+        return Err("refusing export: CAS hash mismatch".into());
+    }
+
+    if args.raw {
+        if !args.i_understand_risks {
+            return Err("raw export requires --i-understand-risks".into());
+        }
+        write_bytes_atomic(&args.output, &bytes, args.force)?;
+    } else {
+        let password = resolve_export_password(&args)?;
+        write_zip_export(&args.output, &args.sha256, &bytes, &password, args.force)?;
+    }
+
+    if args.json {
+        write_json(
+            out,
+            &json!({"schema_version": REGISTRY_SCHEMA_VERSION, "status":"ok", "sha256": args.sha256, "output": args.output.display().to_string(), "mode": if args.raw {"raw"} else {"zip"}}),
+        )?;
+    } else {
+        writeln!(out, "exported {} -> {}", args.sha256, args.output.display())?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn resolve_export_password(args: &SampleExportArgs) -> Result<String, Box<dyn Error>> {
+    if let Some(pw) = &args.password {
+        if pw.is_empty() {
+            return Err("export password must not be empty".into());
+        }
+        return Ok(pw.clone());
+    }
+    if let Some(var) = &args.password_env {
+        let pw = std::env::var(var).map_err(|_| "export password env var is not set")?;
+        if pw.is_empty() {
+            return Err("export password must not be empty".into());
+        }
+        return Ok(pw);
+    }
+    if args.vxug_default_password {
+        return Ok(gem_core::VXUG_DEFAULT_PASSWORD.to_string());
+    }
+    Err("zip export requires --password, --password-env, or --vxug-default-password".into())
+}
+
+fn write_bytes_atomic(path: &Path, bytes: &[u8], force: bool) -> Result<(), Box<dyn Error>> {
+    let tmp = path.with_extension("tmp-export");
+    if path.exists() && !force {
+        return Err("refusing to overwrite existing output (use --force)".into());
+    }
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn write_zip_export(
+    path: &Path,
+    sha256: &str,
+    bytes: &[u8],
+    password: &str,
+    force: bool,
+) -> Result<(), Box<dyn Error>> {
+    if path.exists() && !force {
+        return Err("refusing to overwrite existing output (use --force)".into());
+    }
+    let tmp = path.with_extension("tmp-export");
+    let file = std::fs::File::create(&tmp)?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .with_aes_encryption(zip::AesMode::Aes256, password);
+    zip.start_file(format!("{sha256}.bin"), options)?;
+    std::io::Write::write_all(&mut zip, bytes)?;
+    zip.finish()?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
 }

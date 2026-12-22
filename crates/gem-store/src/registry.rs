@@ -24,7 +24,7 @@ use crate::paths::{
 pub const DATABASE_FILENAME: &str = "registry.sqlite3";
 
 /// Schema version stored in SQLite's `user_version` pragma.
-pub const DB_SCHEMA_VERSION: i64 = 5;
+pub const DB_SCHEMA_VERSION: i64 = 6;
 
 const SCHEMA_V4: &str = "
 CREATE INDEX idx_observations_sample_custom_type ON observations(sample_sha256, custom_type);
@@ -35,6 +35,41 @@ const SCHEMA_V5: &str = "
 CREATE INDEX idx_observations_type_normalized ON observations(observation_type, normalized_value);
 CREATE INDEX idx_observations_custom_normalized ON observations(custom_type, normalized_value);
 CREATE INDEX idx_corpus_provenance_collection_label ON corpus_provenance(collection, folder_label);
+";
+
+const SCHEMA_V6: &str = "
+CREATE TABLE IF NOT EXISTS sample_tags (
+    sample_sha256 TEXT NOT NULL REFERENCES samples(sha256) ON DELETE CASCADE,
+    tag           TEXT NOT NULL CHECK (length(trim(tag)) > 0),
+    created_at_unix INTEGER NOT NULL CHECK (created_at_unix >= 0),
+    PRIMARY KEY (sample_sha256, tag)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_sample_tags_tag ON sample_tags(tag, sample_sha256);
+
+CREATE TABLE IF NOT EXISTS sample_notes (
+    note_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    sample_sha256 TEXT NOT NULL REFERENCES samples(sha256) ON DELETE CASCADE,
+    body          TEXT NOT NULL CHECK (length(trim(body)) > 0),
+    created_at_unix INTEGER NOT NULL CHECK (created_at_unix >= 0)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_sample_notes_sample ON sample_notes(sample_sha256, note_id);
+
+CREATE TABLE IF NOT EXISTS cases (
+    case_id      TEXT PRIMARY KEY NOT NULL CHECK (length(trim(case_id)) > 0),
+    title        TEXT NOT NULL CHECK (length(trim(title)) > 0),
+    created_at_unix INTEGER NOT NULL CHECK (created_at_unix >= 0)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS case_samples (
+    case_id      TEXT NOT NULL REFERENCES cases(case_id) ON DELETE CASCADE,
+    sample_sha256 TEXT NOT NULL REFERENCES samples(sha256) ON DELETE CASCADE,
+    added_at_unix INTEGER NOT NULL CHECK (added_at_unix >= 0),
+    PRIMARY KEY (case_id, sample_sha256)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_case_samples_sample ON case_samples(sample_sha256, case_id);
 ";
 
 const SCHEMA_V1: &str = "
@@ -447,6 +482,9 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         }
         if version < 5 {
             transaction.execute_batch(SCHEMA_V5)?;
+        }
+        if version < 6 {
+            transaction.execute_batch(SCHEMA_V6)?;
         }
         transaction.pragma_update(None, "user_version", DB_SCHEMA_VERSION)?;
         transaction.commit()?;

@@ -70,6 +70,7 @@ fn render_sample_report(root: &Path, sha256: &str) -> Result<String, Box<dyn Err
     write_provenance(&mut output, &provenance);
     write_external_evidence(&mut output, &registry, &analyses)?;
     write_cluster_neighbors(&mut output, &registry, &report)?;
+    write_workspace(&mut output, &registry, sha256);
     write_evidence_gaps(&mut output, &report, &provenance, &analyses);
     Ok(output)
 }
@@ -998,6 +999,39 @@ fn write_cluster_neighbors(
     Ok(())
 }
 
+fn write_workspace(output: &mut String, registry: &Registry, sha256: &str) {
+    let _ = writeln!(output, "## Analyst Workspace");
+    let _ = writeln!(output);
+    let Ok(summary) = registry.sample_workspace_summary(sha256) else {
+        let _ = writeln!(output, "- unavailable");
+        let _ = writeln!(output);
+        return;
+    };
+    if summary.tags.is_empty() {
+        let _ = writeln!(output, "- Tags: (none)");
+    } else {
+        let _ = writeln!(output, "- Tags: {}", summary.tags.join(", "));
+    }
+    if summary.case_ids.is_empty() {
+        let _ = writeln!(output, "- Cases: (none)");
+    } else {
+        let _ = writeln!(output, "- Cases: {}", summary.case_ids.join(", "));
+    }
+    if summary.notes.is_empty() {
+        let _ = writeln!(output, "- Notes: (none)");
+    } else {
+        let _ = writeln!(output, "- Notes:");
+        for note in &summary.notes {
+            let _ = writeln!(
+                output,
+                "  - [{}] {}",
+                note.note_id,
+                note.body.replace('\n', " ")
+            );
+        }
+    }
+    let _ = writeln!(output);
+}
 fn write_evidence_gaps(
     output: &mut String,
     report: &InspectionReport,

@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use clap_complete::Shell;
 use gem_core::{
     Confidence, DEFAULT_MAX_ARCHIVE_DEPTH, DEFAULT_MAX_COMPRESSION_RATIO, DEFAULT_MAX_ENTRIES,
     DEFAULT_MAX_ENTRY_SIZE, DEFAULT_MAX_FILE_SIZE, DEFAULT_MAX_IOCS, DEFAULT_MAX_STRING_LENGTH,
@@ -43,11 +44,21 @@ pub(crate) enum Command {
     Yara(YaraArgs),
     /// Extract and categorize candidate IOCs from strings.
     Iocs(IocsArgs),
-    /// Register, list, show, and verify stored samples.
+    /// Register, list, show, verify, export, and remove stored samples.
     Sample(SampleArgs),
+    /// Add/list/remove analyst tags on stored samples.
+    Tag(TagArgs),
+    /// Add/list/remove analyst notes on stored samples.
+    Note(NoteArgs),
+    /// Manage case workspaces.
+    Case(CaseArgs),
+    /// Garbage-collect orphaned CAS blobs and temp files.
+    Gc(GcArgs),
+    /// Generate shell completion scripts.
+    Completions(CompletionsArgs),
     /// Ingest, inspect, query, and export evidence and provenance.
     Evidence(EvidenceArgs),
-    /// Import static-analysis results from YARA, capa, or Ghidra.
+    /// Import static-analysis results from YARA, capa, Ghidra, or FLOSS.
     Analysis(AnalysisArgs),
     /// Run focused native static research routines.
     Native(NativeArgs),
@@ -340,6 +351,10 @@ pub(crate) enum SampleCommand {
     Show(SampleShowArgs),
     /// Verify stored bytes against recorded size and SHA-256.
     Verify(SampleVerifyArgs),
+    /// Export a stored sample (password-protected ZIP or explicit raw).
+    Export(SampleExportArgs),
+    /// Remove a stored sample record (optionally purge CAS blob).
+    Remove(SampleRemoveArgs),
 }
 
 #[derive(Debug, Args)]
@@ -378,6 +393,38 @@ pub(crate) struct SampleVerifyArgs {
     pub(crate) sha256: Option<String>,
 
     /// Emit verification results as JSON.
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SampleExportArgs {
+    pub(crate) sha256: String,
+    #[arg(long)]
+    pub(crate) zip: bool,
+    #[arg(long)]
+    pub(crate) raw: bool,
+    #[arg(long = "i-understand-risks")]
+    pub(crate) i_understand_risks: bool,
+    #[arg(long)]
+    pub(crate) password: Option<String>,
+    #[arg(long)]
+    pub(crate) password_env: Option<String>,
+    #[arg(long)]
+    pub(crate) vxug_default_password: bool,
+    #[arg(short = 'o', long = "output")]
+    pub(crate) output: PathBuf,
+    #[arg(long)]
+    pub(crate) force: bool,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SampleRemoveArgs {
+    pub(crate) sha256: String,
+    #[arg(long)]
+    pub(crate) purge_blob: bool,
     #[arg(long)]
     pub(crate) json: bool,
 }
@@ -465,6 +512,7 @@ pub(crate) enum AnalysisToolArg {
     Yara,
     Capa,
     Ghidra,
+    Floss,
 }
 
 impl From<AnalysisToolArg> for gem_core::AdapterKind {
@@ -473,6 +521,7 @@ impl From<AnalysisToolArg> for gem_core::AdapterKind {
             AnalysisToolArg::Yara => Self::Yara,
             AnalysisToolArg::Capa => Self::Capa,
             AnalysisToolArg::Ghidra => Self::Ghidra,
+            AnalysisToolArg::Floss => Self::Floss,
         }
     }
 }
@@ -1086,4 +1135,149 @@ impl From<FeatureMatchModeArg> for FeatureMatchMode {
             FeatureMatchModeArg::Both => Self::Both,
         }
     }
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct TagArgs {
+    #[arg(long, global = true)]
+    pub(crate) data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    pub(crate) action: TagCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum TagCommand {
+    Add(TagAddArgs),
+    Remove(TagRemoveArgs),
+    List(TagListArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct TagAddArgs {
+    pub(crate) sha256: String,
+    pub(crate) tag: String,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct TagRemoveArgs {
+    pub(crate) sha256: String,
+    pub(crate) tag: String,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct TagListArgs {
+    pub(crate) sha256: Option<String>,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct NoteArgs {
+    #[arg(long, global = true)]
+    pub(crate) data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    pub(crate) action: NoteCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum NoteCommand {
+    Add(NoteAddArgs),
+    List(NoteListArgs),
+    Remove(NoteRemoveArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct NoteAddArgs {
+    pub(crate) sha256: String,
+    pub(crate) text: String,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct NoteListArgs {
+    pub(crate) sha256: String,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct NoteRemoveArgs {
+    pub(crate) note_id: i64,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CaseArgs {
+    #[arg(long, global = true)]
+    pub(crate) data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    pub(crate) action: CaseCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum CaseCommand {
+    Create(CaseCreateArgs),
+    Add(CaseAddArgs),
+    Remove(CaseRemoveArgs),
+    Show(CaseShowArgs),
+    List(CaseListArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CaseCreateArgs {
+    pub(crate) case_id: String,
+    #[arg(long)]
+    pub(crate) title: Option<String>,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CaseAddArgs {
+    pub(crate) case_id: String,
+    pub(crate) sha256: String,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CaseRemoveArgs {
+    pub(crate) case_id: String,
+    pub(crate) sha256: String,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CaseShowArgs {
+    pub(crate) case_id: String,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CaseListArgs {
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct GcArgs {
+    #[arg(long)]
+    pub(crate) data_dir: Option<PathBuf>,
+    #[arg(long)]
+    pub(crate) dry_run: bool,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CompletionsArgs {
+    pub(crate) shell: Shell,
 }

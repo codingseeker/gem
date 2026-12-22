@@ -5,6 +5,7 @@ mod cli;
 mod compare;
 mod corpus;
 mod evidence;
+mod lab;
 mod native;
 mod output;
 mod query;
@@ -110,6 +111,11 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
             ExitCode::SUCCESS
         }
         Command::Sample(args) => sample::run(args, &mut out)?,
+        Command::Tag(args) => lab::run_tag(args, &mut out)?,
+        Command::Note(args) => lab::run_note(args, &mut out)?,
+        Command::Case(args) => lab::run_case(args, &mut out)?,
+        Command::Gc(args) => lab::run_gc(args, &mut out)?,
+        Command::Completions(args) => lab::run_completions(args, &mut out)?,
         Command::Evidence(args) => evidence::run(args, &mut out)?,
         Command::Analysis(args) => analysis::run(args, &mut out)?,
         Command::Native(args) => native::run(args, &mut out)?,
