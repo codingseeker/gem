@@ -34,6 +34,7 @@ use crate::cli::{
 use crate::sample::resolve_data_root;
 
 const IMPORT_SUMMARY_SCHEMA_VERSION: u32 = 1;
+const IMPORT_CHUNK_SIZE: usize = 100;
 
 pub(crate) fn run(args: CorpusArgs, out: &mut impl Write) -> Result<ExitCode, Box<dyn Error>> {
     let root = resolve_data_root(args.data_dir);
@@ -209,6 +210,8 @@ struct ImportSink {
     dry_provenance_keys: BTreeSet<String>,
     inspected_sha: BTreeSet<String>,
     sample_labels_seen: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>,
+    chunk_pending: usize,
+    chunk_open: bool,
 }
 
 impl ImportSink {
@@ -221,6 +224,68 @@ impl ImportSink {
             dry_provenance_keys: BTreeSet::new(),
             inspected_sha: BTreeSet::new(),
             sample_labels_seen: BTreeMap::new(),
+            chunk_pending: 0,
+            chunk_open: false,
+        }
+    }
+
+    fn begin_chunk(&mut self) -> Result<(), Box<dyn Error>> {
+        let Some(registry) = self.registry.as_mut() else {
+            return Ok(());
+        };
+        if !self.chunk_open {
+            registry.begin_chunk_transaction()?;
+            self.chunk_open = true;
+            self.chunk_pending = 0;
+        }
+        Ok(())
+    }
+
+    fn commit_chunk(&mut self) -> Result<(), Box<dyn Error>> {
+        let Some(registry) = self.registry.as_mut() else {
+            return Ok(());
+        };
+        if self.chunk_open {
+            registry.commit_chunk_transaction()?;
+            self.chunk_open = false;
+            self.chunk_pending = 0;
+        }
+        Ok(())
+    }
+
+    fn rollback_chunk(&mut self) {
+        if let Some(registry) = self.registry.as_mut() {
+            if self.chunk_open {
+                registry.rollback_chunk_transaction();
+                self.chunk_open = false;
+                self.chunk_pending = 0;
+            }
+        }
+    }
+
+    fn note_chunk_write(&mut self, display_path: &str, member_path: Option<&str>) {
+        if self.registry.is_none() {
+            return;
+        }
+        self.chunk_pending = self.chunk_pending.saturating_add(1);
+        if self.chunk_pending >= IMPORT_CHUNK_SIZE {
+            if let Err(error) = self.commit_chunk() {
+                self.push_diagnostic(
+                    display_path,
+                    member_path,
+                    "transaction_commit_failed",
+                    format!("chunk commit failed: {error}"),
+                );
+                self.rollback_chunk();
+            }
+            if let Err(error) = self.begin_chunk() {
+                self.push_diagnostic(
+                    display_path,
+                    member_path,
+                    "transaction_begin_failed",
+                    format!("chunk begin failed: {error}"),
+                );
+            }
         }
     }
 
@@ -373,6 +438,7 @@ impl ImportSink {
                 );
             }
         }
+        self.note_chunk_write(display_path, member_path);
         self.record_inspection(&sample_sha256, bytes, display_path, format, config.inspect);
     }
 
@@ -654,11 +720,19 @@ fn run_import_vxug(
     }
 
     let budget = std::cell::RefCell::new(ArchiveBudget::default());
+    if let Err(error) = sink.begin_chunk() {
+        sink.rollback_chunk();
+        return Err(error);
+    }
     for file in &files {
         if companion_paths.contains(&file.relative_path) {
             continue;
         }
         process_loose_file(file, &config, &mut sink, &budget, &mut diagnostics);
+    }
+    if let Err(error) = sink.commit_chunk() {
+        sink.rollback_chunk();
+        return Err(error);
     }
 
     sink.summary.archive_entries_seen = budget.borrow().entries_seen as u64;
@@ -1184,6 +1258,7 @@ fn run_cluster(
         pivots,
         min_size: args.min_size,
         max_tlsh_distance: args.max_distance,
+        max_tlsh_samples: args.max_tlsh_samples,
     };
     let report = registry.cluster_corpus(&query)?;
     if args.json {

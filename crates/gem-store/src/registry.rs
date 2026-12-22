@@ -24,11 +24,17 @@ use crate::paths::{
 pub const DATABASE_FILENAME: &str = "registry.sqlite3";
 
 /// Schema version stored in SQLite's `user_version` pragma.
-pub const DB_SCHEMA_VERSION: i64 = 4;
+pub const DB_SCHEMA_VERSION: i64 = 5;
 
 const SCHEMA_V4: &str = "
 CREATE INDEX idx_observations_sample_custom_type ON observations(sample_sha256, custom_type);
 CREATE INDEX idx_observations_analysis_custom_type ON observations(analysis_id, custom_type);
+";
+
+const SCHEMA_V5: &str = "
+CREATE INDEX idx_observations_type_normalized ON observations(observation_type, normalized_value);
+CREATE INDEX idx_observations_custom_normalized ON observations(custom_type, normalized_value);
+CREATE INDEX idx_corpus_provenance_collection_label ON corpus_provenance(collection, folder_label);
 ";
 
 const SCHEMA_V1: &str = "
@@ -141,6 +147,30 @@ impl Registry {
         &self.root
     }
 
+    /// Begin a batched write chunk. Callers must commit or roll back.
+    ///
+    /// This reduces per-sample autocommit overhead for bulk imports while
+    /// keeping CAS blob writes on disk before the DB transaction commits.
+    pub fn begin_chunk_transaction(&mut self) -> Result<(), StoreError> {
+        self.connection.execute_batch("BEGIN IMMEDIATE;")?;
+        Ok(())
+    }
+
+    /// Commit the active batched write chunk.
+    pub fn commit_chunk_transaction(&mut self) -> Result<(), StoreError> {
+        self.connection.execute_batch("COMMIT;")?;
+        Ok(())
+    }
+
+    /// Roll back the active batched write chunk (best-effort).
+    pub fn rollback_chunk_transaction(&mut self) {
+        let _ = self.connection.execute_batch("ROLLBACK;");
+    }
+
+    pub(crate) fn in_external_transaction(&self) -> bool {
+        !self.connection.is_autocommit()
+    }
+
     /// Import a file, storing its bytes under the digest-derived path.
     ///
     /// The source is read once; the same buffer is used for inspection, hashing
@@ -227,25 +257,59 @@ impl Registry {
             imported_at_unix: now_unix(),
         };
 
-        let transaction = self.connection.transaction()?;
-        let insert_result = transaction.execute(
-            "INSERT INTO samples \
+        let external_tx = self.in_external_transaction();
+        let insert_sql = "INSERT INTO samples \
              (sha256, size_bytes, format, architecture, bits, endianness, storage_path, \
               original_path, imported_at_unix) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                sample.sha256,
-                sample.size_bytes,
-                sample.format,
-                sample.architecture,
-                sample.bits.map(i64::from),
-                sample.endianness,
-                sample.storage_path,
-                sample.original_path,
-                sample.imported_at_unix,
-            ],
-        );
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
+        let insert_params = params![
+            sample.sha256,
+            sample.size_bytes,
+            sample.format,
+            sample.architecture,
+            sample.bits.map(i64::from),
+            sample.endianness,
+            sample.storage_path,
+            sample.original_path,
+            sample.imported_at_unix,
+        ];
 
+        if external_tx {
+            self.connection.execute_batch("SAVEPOINT gem_import;")?;
+            let insert_result = self.connection.execute(insert_sql, insert_params);
+            match insert_result {
+                Ok(_) => {
+                    self.connection
+                        .execute_batch("RELEASE SAVEPOINT gem_import;")?;
+                    return Ok(ImportOutcome {
+                        status: ImportStatus::Imported,
+                        sample,
+                    });
+                }
+                Err(error) => {
+                    let _ = self.connection.execute_batch(
+                        "ROLLBACK TO SAVEPOINT gem_import; RELEASE SAVEPOINT gem_import;",
+                    );
+                    if is_unique_violation(&error) {
+                        let existing = self
+                            .find(&sha256)?
+                            .ok_or_else(|| StoreError::Database(error))?;
+                        ensure_intact(self, &existing)?;
+                        return Ok(ImportOutcome {
+                            status: ImportStatus::Duplicate,
+                            sample: existing,
+                        });
+                    }
+                    if created {
+                        let _ = fs::remove_file(&destination);
+                    }
+                    return Err(error.into());
+                }
+            }
+        }
+
+        let transaction = self.connection.transaction()?;
+        let insert_result = transaction.execute(insert_sql, insert_params);
         match insert_result {
             Ok(_) => {
                 transaction.commit()?;
@@ -380,6 +444,9 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         }
         if version < 4 {
             transaction.execute_batch(SCHEMA_V4)?;
+        }
+        if version < 5 {
+            transaction.execute_batch(SCHEMA_V5)?;
         }
         transaction.pragma_update(None, "user_version", DB_SCHEMA_VERSION)?;
         transaction.commit()?;

@@ -78,26 +78,80 @@ impl Registry {
             })?;
         let ingested_at_unix = now_unix();
 
-        let transaction = self.connection.transaction()?;
-        let inserted = transaction.execute(
-            "INSERT OR IGNORE INTO corpus_provenance (
+        let external_tx = self.in_external_transaction();
+        let inserted_sql = "INSERT OR IGNORE INTO corpus_provenance (
                 sample_sha256, source, source_url, origin, collection, folder_label,
                 verification_status, archive_chain_json, companion_reports_json,
                 ingested_at_unix
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
+        let inserted_params = params![
+            sample_sha256,
+            provenance.source,
+            provenance.source_url,
+            provenance.origin,
+            provenance.collection,
+            provenance.folder_label,
+            provenance.verification_status,
+            archive_chain_json,
+            companion_reports_json,
+            ingested_at_unix,
+        ];
+
+        if external_tx {
+            let inserted = self.connection.execute(inserted_sql, inserted_params)?;
+            let record = if inserted > 0 {
+                let provenance_id = self.connection.last_insert_rowid();
+                let mapped: Result<StoredCorpusProvenance, StoreError> =
+                    self.connection.query_row(
+                        &format!("{SELECT_PROVENANCE} WHERE provenance_id = ?1"),
+                        params![provenance_id],
+                        map_provenance_row,
+                    )?;
+                mapped?
+            } else {
+                let mapped: Result<StoredCorpusProvenance, StoreError> =
+                    self.connection.query_row(
+                        &format!(
+                            "{SELECT_PROVENANCE} WHERE sample_sha256 = ?1 AND source = ?2 \
+                         AND collection = ?3 AND folder_label = ?4 AND archive_chain_json = ?5 \
+                         AND companion_reports_json = ?6"
+                        ),
+                        params![
+                            sample_sha256,
+                            provenance.source,
+                            provenance.collection,
+                            provenance.folder_label,
+                            archive_chain_json,
+                            companion_reports_json,
+                        ],
+                        map_provenance_row,
+                    )?;
+                mapped?
+            };
+
+            let total_links = count_i64(&self.connection, "COUNT(*)", sample_sha256)?;
+            let distinct_collections = count_i64(
+                &self.connection,
+                "COUNT(DISTINCT collection)",
                 sample_sha256,
-                provenance.source,
-                provenance.source_url,
-                provenance.origin,
-                provenance.collection,
-                provenance.folder_label,
-                provenance.verification_status,
-                archive_chain_json,
-                companion_reports_json,
-                ingested_at_unix,
-            ],
-        )?;
+            )?;
+            let distinct_folder_labels = count_i64(
+                &self.connection,
+                "COUNT(DISTINCT folder_label)",
+                sample_sha256,
+            )?;
+
+            return Ok(ProvenanceLinkOutcome {
+                created: inserted > 0,
+                record,
+                total_links_for_sample: total_links,
+                distinct_collections_for_sample: distinct_collections,
+                distinct_folder_labels_for_sample: distinct_folder_labels,
+            });
+        }
+
+        let transaction = self.connection.transaction()?;
+        let inserted = transaction.execute(inserted_sql, inserted_params)?;
 
         let record = if inserted > 0 {
             let provenance_id = transaction.last_insert_rowid();
@@ -466,6 +520,19 @@ impl Registry {
         }
 
         let tlsh_clusters = if pivots.contains(&CorpusPivotKind::Tlsh) {
+            let tlsh_count = cluster_samples
+                .iter()
+                .filter(|sample| sample.file_tlsh.is_some())
+                .count();
+            if tlsh_count > query.max_tlsh_samples {
+                return Err(StoreError::InvalidIdentifier {
+                    value: tlsh_count.to_string(),
+                    detail: format!(
+                        "TLSH clustering compares samples pairwise (O(N^2)) and is limited to {} samples with TLSH digests; got {tlsh_count}. Narrow with --collection <name> or raise --max-tlsh-samples.",
+                        query.max_tlsh_samples
+                    ),
+                });
+            }
             build_tlsh_clusters(&cluster_samples, query)
         } else {
             Vec::new()

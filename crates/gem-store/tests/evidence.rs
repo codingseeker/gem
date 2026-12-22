@@ -521,6 +521,9 @@ fn migrates_v3_database_to_v4_preserving_data() {
             .execute_batch(
                 "DROP INDEX idx_observations_sample_custom_type;
                  DROP INDEX idx_observations_analysis_custom_type;
+                 DROP INDEX idx_observations_type_normalized;
+                 DROP INDEX idx_observations_custom_normalized;
+                 DROP INDEX idx_corpus_provenance_collection_label;
                  PRAGMA user_version = 3;",
             )
             .expect("simulate v3 database");

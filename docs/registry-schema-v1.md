@@ -203,7 +203,7 @@ Schema notes:
 
 ```json
 {
-  "data_root": "/home/researcher/.local/share/gem",
+  "data_root": "/data/gem-registry",
   "sample": {
     "architecture": "x86_64",
     "bits": 64,
@@ -227,7 +227,7 @@ was already present and the stored copy verified.
 
 ```json
 {
-  "data_root": "/home/researcher/.local/share/gem",
+  "data_root": "/data/gem-registry",
   "samples": [
     {
       "architecture": "x86_64",
@@ -251,7 +251,7 @@ Samples are ordered by `sha256` ascending. An empty registry emits `"samples": [
 
 ```json
 {
-  "data_root": "/home/researcher/.local/share/gem",
+  "data_root": "/data/gem-registry",
   "sample": { "...": "as above" },
   "schema_version": 1
 }
@@ -265,7 +265,7 @@ An unknown digest fails with exit 1 and an error. A digest that is not exactly
 ```json
 {
   "all_intact": false,
-  "data_root": "/home/researcher/.local/share/gem",
+  "data_root": "/data/gem-registry",
   "results": [
     {
       "actual_sha256": "5a8d212ee99553c84672839b5afded1d2b7a0dd3a4693b753b6dea2a6314c23c",

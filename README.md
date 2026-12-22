@@ -290,7 +290,7 @@ non-conclusion: Shared features identify candidate investigative leads only; ins
 - **Archive and path safety.** Loose corpus scans reject symbolic links and special filesystem entries. ZIP/7z members are read into bounded buffers; archive member names are sanitized display/provenance labels and are never written to filesystem paths. Absolute paths, drive/colon components, `..` traversal, symlinks, reparse points, and special entries are rejected with structured diagnostics. Encrypted archives use only explicitly supplied password candidates; the conventional VX-Underground default is tried only with `--vxug-default-password`. Password values are redacted from diagnostics, errors, debug output, and storage.
 - **Direct-to-CAS ingestion.** Decompressed archive members and loose sample bytes are passed directly to `Registry::import_bytes`, which inspects, hashes, and stores the same buffer. No archive member is extracted to a temporary tree.
 - **Symlink/TOCTOU and atomic writes.** Sample import rejects symlink sources, rechecks the opened file identity (device/inode on Unix), writes a unique temp file with `create_new`, flushes/fsyncs it, and publishes with a no-clobber hard link at `samples/<ab>/<sha256>`. Duplicate imports verify stored bytes instead of overwriting; an existing orphan is verified before adoption. Data-root and `samples/` directories are checked for symlinks.
-- **SQLite durability and schema validation.** Connections set `foreign_keys = ON`, `journal_mode = WAL`, `synchronous = FULL`, and a 5000 ms busy timeout. Tables are `STRICT`, foreign keys use `ON DELETE RESTRICT`, and `PRAGMA user_version` migration refuses databases newer than the supported schema (`DB_SCHEMA_VERSION = 3`; current schema v3 adds `corpus_provenance`). Evidence bundles are validated before insertion in a transaction.
+- **SQLite durability and schema validation.** Connections set `foreign_keys = ON`, `journal_mode = WAL`, `synchronous = FULL`, and a 5000 ms busy timeout. Tables are `STRICT`, foreign keys use `ON DELETE RESTRICT`, and `PRAGMA user_version` migration refuses databases newer than the supported schema (`DB_SCHEMA_VERSION = 5`; current schema v5 includes `corpus_provenance`, TLSH pivots, and correlation indexes). Evidence bundles are validated before insertion in a transaction.
 - **Graceful partial triage.** Malformed or truncated binaries still report SHA-256, size, identification, and diagnostics and exit `0`; corpus scans continue past per-file/archive diagnostics and report them in the import summary. Operational failures (unreadable input, invalid options, integrity errors) exit `1`.
 
 **Safe handling boundary for live corpora.** Treat real malware corpora as untrusted input even though GEM is static-only. Run imports and analysis inside an isolated, snapshotable VM with no network path to production systems; keep live samples outside the Git working tree and never commit them to the repository. GEM provides parser bounds and path-safety checks, not a general-purpose malware sandbox or host-isolation boundary.
@@ -514,24 +514,29 @@ docs/             architecture.md, schema/contract docs, phase7/8 reports, READM
 
 `tests/verify_pe_parity.py` is an optional Python parity check requiring `pefile`; `crates/gem-cli/tests/corkami_harness.rs` is an ignored opt-in harness for a local Corkami PE corpus. Neither runs during ordinary `cargo test --workspace`.
 
+## Prebuilt releases
+
+- **Build from source (default):** `cargo build --release -p gem-cli` (binary at `target/release/gem`).
+- **Prebuilt binaries:** download the `gem-<tag>-<target>` archive from GitHub Releases (`x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`), verify `SHA256SUMS.txt`, then place `gem`/`gem.exe` on your `PATH`.
+
 ## Verification and testing
 
 From the repository root:
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-./fixtures/build.sh
+cargo clippy --workspace --all-targets --all-features -- -D warnings -W clippy::unwrap_used -W clippy::expect_used -W clippy::panic -W clippy::indexing_slicing
+fixture_dir="$(mktemp -d)" && ./fixtures/build.sh "$fixture_dir" && rm -rf "$fixture_dir"
 cargo test --workspace
-python3 -m pip install pefile
-python3 tests/verify_pe_parity.py
+python3 -m venv .venv && .venv/bin/pip install pefile && .venv/bin/python tests/verify_pe_parity.py
 ```
 
-- `./fixtures/build.sh` regenerates harmless checked-in PE/ELF fixtures and requires GCC, `strip`, and Python 3. PE fixtures (including Rich-header, entropy/zero-raw-size, overlay, TLS/delay-load, W+X/resource, security-directory, ordinal-import, and cyclic/truncated edge cases) are deterministic; ELF hashes can vary with host GCC/libc. Tests use the checked-in fixtures and do not require a compiler.
-- `cargo test --workspace` covers the compiled CLI, PE/ELF parser and malformed input handling, raw-byte PE triage (imphash/ordinal parity, Rich headers, entropy, overlay/security classification, anomalies, TLS/delay-load/resource summaries, truncated/cyclic bounds, deterministic JSON), strings/limits, registry import/duplicate/verify/tamper/symlink/schema paths, evidence validation and persistence, adapters with synthetic fixtures, comparison/function/runtime workflows, PE layout range audit, and corpus ingestion (traversal/symlink/ZIP-7z password rejection, dry-run, deterministic clusters, password redaction, and no-network-dependency check).
+- `./fixtures/build.sh [output_dir]` regenerates harmless checked-in PE/ELF fixtures and requires GCC, `strip`, and Python 3. With an output dir, CI can verify generation without clobbering committed fixtures. PE fixtures (including Rich-header, entropy/zero-raw-size, overlay, TLS/delay-load, W+X/resource, security-directory, ordinal-import, and cyclic/truncated edge cases) are deterministic; ELF hashes can vary with host GCC/libc. Tests use the checked-in fixtures and do not require a compiler.
+- `cargo test --workspace` covers the compiled CLI, PE/ELF parser and malformed input handling, raw-byte PE triage (imphash/ordinal parity, Rich headers, entropy, overlay/security classification, anomalies, TLS/delay-load/resource summaries, truncated/cyclic bounds, deterministic JSON), strings/limits, registry import/duplicate/verify/tamper/symlink/schema paths, evidence validation and persistence, adapters with synthetic fixtures, comparison/function/runtime workflows, PE layout range audit, corpus ingestion (traversal/symlink/ZIP-7z password rejection, dry-run, deterministic clusters, password redaction, and no-network-dependency check), and deterministic adversarial ELF cases.
 - The PE layout test compares section offsets with `llvm-readobj` only when `llvm-readobj` is available; otherwise that check returns without failing.
 - `python3 tests/verify_pe_parity.py` runs the built `gem inspect --json` (built by `cargo test`/`cargo build -p gem-cli`, or set `GEM_BIN`) across every generated `fixtures/binaries/pe_*.exe` and asserts exact equality with Python `pefile` for `imphash`, `rich_hash_md5`, overlay start offset, and overlay size. If `pefile` is missing, the script exits with pip install/run instructions.
-- The opt-in Corkami harness reads a local corpus directory (no download or execution), runs `identify`, `inspect --json`, and `strings` over every regular file with a 30-second per-command timeout, asserts no panics/crashes, and checks byte-identical `inspect --json` output across two consecutive runs:
+- Scale & adversarial verification (opt-in/ignored where external corpora are needed): `cargo test --release -p gem-cli --test scale_benchmark -- --ignored --nocapture` (deterministic 1,000-sample PE/ELF benchmark); `GEM_CORKAMI_DIR=/path/to/corkami cargo test -p gem-cli --test corkami_harness -- --ignored --nocapture`; `GEM_ELF_CORPUS_DIR=/path/to/elf-corpus cargo test -p gem-cli --test adversarial_elf_harness -- --ignored --nocapture`.
+- The opt-in Corkami/ELF harnesses read a local corpus directory (no download or execution), run bounded per-file commands (strict timeout), assert no panics/crashes, and check byte-identical `inspect --json` output across consecutive runs:
 
 ```bash
 GEM_CORKAMI_DIR=/path/to/corkami \

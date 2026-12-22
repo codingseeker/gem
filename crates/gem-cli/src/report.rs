@@ -885,6 +885,7 @@ fn write_cluster_neighbors(
         pivots: CorpusPivotKind::ALL.to_vec(),
         min_size: 2,
         max_tlsh_distance: DEFAULT_TLSH_MAX_DISTANCE,
+        max_tlsh_samples: gem_store::DEFAULT_MAX_TLSH_SAMPLES,
     };
     let cluster_report = registry.cluster_corpus(&query)?;
     let exact_memberships: Vec<&gem_store::CorpusCluster> = cluster_report
@@ -1112,6 +1113,7 @@ fn render_corpus_report(root: &Path, collection: Option<&str>) -> Result<String,
         pivots: CorpusPivotKind::ALL.to_vec(),
         min_size: 2,
         max_tlsh_distance: DEFAULT_TLSH_MAX_DISTANCE,
+        max_tlsh_samples: gem_store::DEFAULT_MAX_TLSH_SAMPLES,
     };
     let cluster_report = registry.cluster_corpus(&query)?;
     let samples = registry.corpus_samples(None, collection)?;

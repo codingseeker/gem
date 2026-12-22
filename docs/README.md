@@ -12,7 +12,7 @@ current limitations, see the repository [`README.md`](../README.md).
   corpus ingestion path.
 - [`inspection-schema-v1.md`](inspection-schema-v1.md) — `gem inspect`,
   `gem identify`, `gem strings`, and `gem hash` JSON contracts.
-- [`registry-schema-v1.md`](registry-schema-v1.md) — SQLite schema v3
+- [`registry-schema-v1.md`](registry-schema-v1.md) — SQLite schema v5
   (`samples`, evidence tables, `corpus_provenance`), content-addressed storage,
   migration policy, and registry JSON.
 - [`evidence-schema-v1.md`](evidence-schema-v1.md) — Evidence & Provenance v1

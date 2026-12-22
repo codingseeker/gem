@@ -201,6 +201,7 @@ fn sample_report_is_deterministic_and_covers_evidence_sections() {
     assert!(stderr.contains("not registered"), "stderr: {stderr}");
 }
 
+#[cfg(unix)]
 #[test]
 fn sample_report_refuses_symlink_output_path() {
     let temp = TempDir::new("symlink");

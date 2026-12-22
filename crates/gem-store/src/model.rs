@@ -352,6 +352,8 @@ impl CorpusPivotKind {
     }
 }
 
+pub const DEFAULT_MAX_TLSH_SAMPLES: usize = 2000;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CorpusClusterQuery {
     pub source: Option<String>,
@@ -359,6 +361,7 @@ pub struct CorpusClusterQuery {
     pub pivots: Vec<CorpusPivotKind>,
     pub min_size: usize,
     pub max_tlsh_distance: u32,
+    pub max_tlsh_samples: usize,
 }
 
 impl Default for CorpusClusterQuery {
@@ -369,6 +372,7 @@ impl Default for CorpusClusterQuery {
             pivots: Vec::new(),
             min_size: 2,
             max_tlsh_distance: gem_core::DEFAULT_TLSH_MAX_DISTANCE,
+            max_tlsh_samples: DEFAULT_MAX_TLSH_SAMPLES,
         }
     }
 }

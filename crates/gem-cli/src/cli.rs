@@ -795,6 +795,11 @@ pub(crate) struct CorpusClusterArgs {
     #[arg(long, default_value_t = DEFAULT_TLSH_MAX_DISTANCE)]
     pub(crate) max_distance: u32,
 
+    /// Maximum samples with TLSH digests allowed for O(N^2) pairwise clustering.
+    /// Fails closed with guidance when exceeded.
+    #[arg(long, default_value_t = gem_store::DEFAULT_MAX_TLSH_SAMPLES)]
+    pub(crate) max_tlsh_samples: usize,
+
     #[arg(long)]
     pub(crate) source: Option<String>,
 

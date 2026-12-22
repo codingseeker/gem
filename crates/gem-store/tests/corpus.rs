@@ -212,6 +212,7 @@ fn provenance_links_dedupe_cas_and_preserve_multiple_labels() {
         pivots: vec![CorpusPivotKind::Imphash],
         min_size: 2,
         max_tlsh_distance: gem_core::DEFAULT_TLSH_MAX_DISTANCE,
+        max_tlsh_samples: gem_store::DEFAULT_MAX_TLSH_SAMPLES,
     };
     let report = registry.cluster_corpus(&query).expect("cluster");
     assert_eq!(report.by, vec!["imphash".to_string()]);
@@ -293,6 +294,7 @@ fn tlsh_clusters_are_deterministic_components_with_pairwise_distances() {
         pivots: vec![CorpusPivotKind::Tlsh],
         min_size: 2,
         max_tlsh_distance: gem_core::DEFAULT_TLSH_MAX_DISTANCE,
+        max_tlsh_samples: gem_store::DEFAULT_MAX_TLSH_SAMPLES,
     };
     let first = registry.cluster_corpus(&query).expect("cluster first");
     let second = registry.cluster_corpus(&query).expect("cluster second");

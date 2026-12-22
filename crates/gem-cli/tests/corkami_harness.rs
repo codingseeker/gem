@@ -15,8 +15,8 @@
 //! ```
 //!
 //! The harness never downloads or executes samples. Each command is bounded by
-//! a per-file timeout, and every `inspect --json` run must be byte-identical
-//! across two consecutive invocations.
+//! a strict per-file timeout, and every `inspect --json` run must be
+//! byte-identical across two consecutive invocations.
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 static OUTPUT_COUNTER: AtomicU64 = AtomicU64::new(0);
-const PER_FILE_TIMEOUT: Duration = Duration::from_secs(30);
+const PER_FILE_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct TempOutputDir {
     path: PathBuf,
@@ -54,6 +54,7 @@ struct CommandOutput {
     status: ExitStatus,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
+    elapsed: Duration,
 }
 
 fn collect_files(root: &Path) -> Vec<PathBuf> {
@@ -88,6 +89,7 @@ fn run_bounded(temp: &TempOutputDir, args: &[&str], label: &str) -> CommandOutpu
     let stderr_path = temp.path.join(format!("{number}.stderr"));
     let stdout_file = File::create(&stdout_path).expect("create stdout capture file");
     let stderr_file = File::create(&stderr_path).expect("create stderr capture file");
+    let start = Instant::now();
     let mut child = Command::new(env!("CARGO_BIN_EXE_gem"))
         .args(args)
         .stdin(Stdio::null())
@@ -95,7 +97,7 @@ fn run_bounded(temp: &TempOutputDir, args: &[&str], label: &str) -> CommandOutpu
         .stderr(Stdio::from(stderr_file))
         .spawn()
         .unwrap_or_else(|error| panic!("spawn gem {label}: {error}"));
-    let deadline = Instant::now() + PER_FILE_TIMEOUT;
+    let deadline = start + PER_FILE_TIMEOUT;
     let status = loop {
         match child.try_wait().unwrap_or_else(|error| {
             panic!("wait for gem {label}: {error}");
@@ -106,7 +108,7 @@ fn run_bounded(temp: &TempOutputDir, args: &[&str], label: &str) -> CommandOutpu
                     let _ = child.kill();
                     let _ = child.wait();
                     panic!(
-                        "gem {label} exceeded per-file timeout of {} seconds",
+                        "gem {label} exceeded strict per-file timeout of {}s (algorithmic hang/slow-path)",
                         PER_FILE_TIMEOUT.as_secs()
                     );
                 }
@@ -114,6 +116,7 @@ fn run_bounded(temp: &TempOutputDir, args: &[&str], label: &str) -> CommandOutpu
             }
         }
     };
+    let elapsed = start.elapsed();
     let stdout = fs::read(&stdout_path).expect("read captured stdout");
     let stderr = fs::read(&stderr_path).expect("read captured stderr");
     let _ = fs::remove_file(&stdout_path);
@@ -122,6 +125,7 @@ fn run_bounded(temp: &TempOutputDir, args: &[&str], label: &str) -> CommandOutpu
         status,
         stdout,
         stderr,
+        elapsed,
     }
 }
 
@@ -138,6 +142,12 @@ fn assert_no_crash(output: &CommandOutput, label: &str, path: &Path) {
         path.display(),
         output.status
     );
+    assert!(
+        output.elapsed <= PER_FILE_TIMEOUT,
+        "gem {label} exceeded strict per-file timeout budget on {}: {:?}",
+        path.display(),
+        output.elapsed
+    );
 }
 
 #[test]
@@ -149,7 +159,7 @@ fn corkami_corpus_commands_do_not_panic_and_json_is_deterministic() {
              (for example from https://github.com/corkami/pocs), point \
              GEM_CORKAMI_DIR at that local directory, then run:\n  \
              GEM_CORKAMI_DIR=/path/to/corkami cargo test -p gem-cli \
-             --test corkami_harness -- --ignored"
+             --test corkami_harness -- --ignored --nocapture"
         );
     };
     let root = PathBuf::from(root);
@@ -167,6 +177,9 @@ fn corkami_corpus_commands_do_not_panic_and_json_is_deterministic() {
         root.display()
     );
     let temp = TempOutputDir::new();
+    let mut goblin_full_parse = 0usize;
+    let mut partial_triage_fallback = 0usize;
+    let mut deterministic_json_ok = 0usize;
 
     for path in &files {
         let path_text = path.to_str().unwrap_or_else(|| {
@@ -179,9 +192,15 @@ fn corkami_corpus_commands_do_not_panic_and_json_is_deterministic() {
 
         let first = run_bounded(&temp, &["inspect", path_text, "--json"], "inspect");
         assert_no_crash(&first, "inspect", path);
-        serde_json::from_slice::<serde_json::Value>(&first.stdout).unwrap_or_else(|error| {
-            panic!("gem inspect --json emitted invalid JSON for {display}: {error}");
-        });
+        let first_json: serde_json::Value =
+            serde_json::from_slice(&first.stdout).unwrap_or_else(|error| {
+                panic!("gem inspect --json emitted invalid JSON for {display}: {error}");
+            });
+        if first_json.get("pe").is_some_and(|v| !v.is_null()) {
+            goblin_full_parse += 1;
+        } else if first_json.get("pe_triage").is_some_and(|v| !v.is_null()) {
+            partial_triage_fallback += 1;
+        }
 
         let second = run_bounded(&temp, &["inspect", path_text, "--json"], "inspect");
         assert_no_crash(&second, "inspect", path);
@@ -189,14 +208,18 @@ fn corkami_corpus_commands_do_not_panic_and_json_is_deterministic() {
             first.stdout, second.stdout,
             "gem inspect --json was not byte-identical across consecutive runs for {display}"
         );
+        deterministic_json_ok += 1;
 
         let strings = run_bounded(&temp, &["strings", path_text], "strings");
         assert_no_crash(&strings, "strings", path);
     }
 
-    eprintln!(
-        "Corkami harness checked {} files under {}",
-        files.len(),
-        root.display()
-    );
+    eprintln!("CORKAMI_HARNESS_SUMMARY");
+    eprintln!("  root: {}", root.display());
+    eprintln!("  total_files_scanned: {}", files.len());
+    eprintln!("  goblin_full_parse_count: {goblin_full_parse}");
+    eprintln!("  partial_raw_byte_triage_fallback_count: {partial_triage_fallback}");
+    eprintln!("  zero_panic_verification: ok");
+    eprintln!("  deterministic_json_checks: {deterministic_json_ok}");
+    assert_eq!(deterministic_json_ok, files.len());
 }

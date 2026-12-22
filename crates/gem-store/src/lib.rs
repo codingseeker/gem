@@ -19,12 +19,12 @@ pub use model::{
     CORPUS_SCHEMA_VERSION, ClusterProvenanceRef, ClusterSample, ConfidenceCount, CorpusCluster,
     CorpusClusterQuery, CorpusClusterReport, CorpusCollectionStats, CorpusLead, CorpusPivotKind,
     CorpusSampleRecord, CorpusStats, CorpusTlshCluster, CorpusTlshLabel,
-    DEFAULT_MAX_EVIDENCE_FILE_SIZE, EvidenceImportOutcome, EvidenceVerificationSummary,
-    ExportedAnalysis, FeatureMatchMode, FeatureSampleMatch, FeatureSearchQuery,
-    FeatureSearchReport, ImportOutcome, ImportStatus, ObservationFilter, ObservationSearchHit,
-    ObservationSearchQuery, ProvenanceLinkOutcome, REGISTRY_SCHEMA_VERSION, SampleRecord,
-    SharedSamplePeer, SharedWithSampleReport, StatusCount, StoredAnalysis, StoredArtifact,
-    StoredCorpusProvenance, StoredObservation, StoredRelationship, TlshNeighbor,
+    DEFAULT_MAX_EVIDENCE_FILE_SIZE, DEFAULT_MAX_TLSH_SAMPLES, EvidenceImportOutcome,
+    EvidenceVerificationSummary, ExportedAnalysis, FeatureMatchMode, FeatureSampleMatch,
+    FeatureSearchQuery, FeatureSearchReport, ImportOutcome, ImportStatus, ObservationFilter,
+    ObservationSearchHit, ObservationSearchQuery, ProvenanceLinkOutcome, REGISTRY_SCHEMA_VERSION,
+    SampleRecord, SharedSamplePeer, SharedWithSampleReport, StatusCount, StoredAnalysis,
+    StoredArtifact, StoredCorpusProvenance, StoredObservation, StoredRelationship, TlshNeighbor,
     TlshPairwiseDistance, ValueMatchMode, Verification,
 };
 pub use paths::{
