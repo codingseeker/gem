@@ -425,10 +425,12 @@ impl Registry {
         for record in &records {
             let bytes =
                 self.read_sample_bytes(&record.sample.sha256, gem_core::DEFAULT_MAX_FILE_SIZE)?;
-            let evidence = if record.sample.format == "pe" {
-                compute_pe_pivots(&bytes)
+            let (evidence, elf_evidence) = if record.sample.format == "pe" {
+                (compute_pe_pivots(&bytes), gem_core::ElfPivots::default())
+            } else if record.sample.format == "elf" {
+                (PePivots::default(), gem_core::compute_elf_pivots(&bytes))
             } else {
-                PePivots::default()
+                (PePivots::default(), gem_core::ElfPivots::default())
             };
             let file_tlsh = tlsh_hash(&bytes).ok();
             let provenance: Vec<ClusterProvenanceRef> = record
@@ -461,6 +463,7 @@ impl Registry {
                 folder_labels,
                 companion_reports,
                 evidence,
+                elf_evidence,
                 file_tlsh,
             };
             let sample_index = cluster_samples.len();
@@ -468,7 +471,7 @@ impl Registry {
                 if *pivot_kind == CorpusPivotKind::Tlsh {
                     continue;
                 }
-                for value in pivot_values(*pivot_kind, &sample.evidence) {
+                for value in pivot_values(*pivot_kind, &sample.evidence, &sample.elf_evidence) {
                     pivot_map
                         .entry((pivot_index, value))
                         .or_default()
@@ -743,14 +746,26 @@ fn collect_provenance_rows(
     Ok(records)
 }
 
-fn pivot_values(kind: CorpusPivotKind, pivots: &PePivots) -> Vec<String> {
+fn pivot_values(
+    kind: CorpusPivotKind,
+    pivots: &PePivots,
+    elf: &gem_core::ElfPivots,
+) -> Vec<String> {
     match kind {
         CorpusPivotKind::Imphash => pivots.imphash.iter().cloned().collect(),
         CorpusPivotKind::RichHash => pivots.rich_hash.iter().cloned().collect(),
-        CorpusPivotKind::SectionSha256 => pivots.section_sha256.clone(),
+        CorpusPivotKind::SectionSha256 => {
+            let mut v = pivots.section_sha256.clone();
+            v.extend(elf.section_sha256.clone());
+            v.sort();
+            v.dedup();
+            v
+        }
         CorpusPivotKind::OverlaySha256 => pivots.overlay_sha256.iter().cloned().collect(),
         CorpusPivotKind::ResourceSha256 => pivots.resource_sha256.iter().cloned().collect(),
         CorpusPivotKind::NormalizedImports => pivots.normalized_imports.clone(),
+        CorpusPivotKind::ElfBuildId => elf.build_id.iter().cloned().collect(),
+        CorpusPivotKind::ElfImportHash => elf.import_hash.iter().cloned().collect(),
         CorpusPivotKind::Tlsh => Vec::new(),
     }
 }
@@ -805,6 +820,14 @@ fn pivot_gaps(kind: CorpusPivotKind) -> Vec<String> {
         ),
         CorpusPivotKind::NormalizedImports => gaps.push(
             "Shared normalized imports can reflect common libraries or toolchains and are weak leads."
+                .to_string(),
+        ),
+        CorpusPivotKind::ElfBuildId => gaps.push(
+            "GNU Build-ID is an evidence-backed build fingerprint when present; absence or reuse does not establish identity."
+                .to_string(),
+        ),
+        CorpusPivotKind::ElfImportHash => gaps.push(
+            "ELF import hash is a coarse static lead derived from normalized dynamic imports; it is not an imphash and may collide."
                 .to_string(),
         ),
         CorpusPivotKind::Tlsh => gaps.push(

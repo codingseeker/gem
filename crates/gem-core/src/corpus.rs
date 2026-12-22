@@ -19,6 +19,14 @@ pub struct PePivots {
     pub normalized_imports: Vec<String>,
 }
 
+/// Exact ELF-derived pivots used for corpus clustering.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ElfPivots {
+    pub build_id: Option<String>,
+    pub import_hash: Option<String>,
+    pub section_sha256: Vec<String>,
+}
+
 /// Compute exact PE pivots from bytes. Non-PE or unparseable input yields defaults.
 pub fn compute_pe_pivots(bytes: &[u8]) -> PePivots {
     let Some(analysis) = analyze_pe_bytes(bytes) else {
@@ -56,6 +64,26 @@ pub fn compute_pe_pivots(bytes: &[u8]) -> PePivots {
         overlay_sha256: analysis.legacy_overlay_sha256,
         resource_sha256: analysis.legacy_resource_sha256,
         normalized_imports,
+    }
+}
+
+/// Compute exact ELF pivots from bytes. Non-ELF or unparseable input yields defaults.
+pub fn compute_elf_pivots(bytes: &[u8]) -> ElfPivots {
+    let Some(triage) = crate::elf_triage::triage_elf_bytes(bytes) else {
+        return ElfPivots::default();
+    };
+    let mut section_sha256 = triage
+        .entropy
+        .sections
+        .iter()
+        .filter_map(|s| s.sha256.clone())
+        .collect::<Vec<_>>();
+    section_sha256.sort();
+    section_sha256.dedup();
+    ElfPivots {
+        build_id: triage.build_id.map(|b| b.value.to_ascii_lowercase()),
+        import_hash: triage.import_hash_sha256.map(|v| v.to_ascii_lowercase()),
+        section_sha256,
     }
 }
 

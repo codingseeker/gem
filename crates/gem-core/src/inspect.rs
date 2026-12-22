@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::Path;
 
 use crate::elf;
+use crate::elf_triage::triage_elf_bytes;
 use crate::error::GemError;
 use crate::hash::sha256_hex;
 use crate::identify::identify;
@@ -93,6 +94,7 @@ pub fn inspect_bytes(
     let mut pe_info = None;
     let mut pe_triage = None;
     let mut elf_info = None;
+    let mut elf_triage = None;
     let mut architecture = None;
 
     match identification.format {
@@ -112,6 +114,15 @@ pub fn inspect_bytes(
             }
         }
         FileFormat::Elf => {
+            elf_triage = triage_elf_bytes(bytes);
+            if let Some(triage) = &elf_triage {
+                for diagnostic in &triage.diagnostics {
+                    diagnostics.push(Diagnostic::warning(format!(
+                        "ELF triage [{}]: {}",
+                        diagnostic.code, diagnostic.message
+                    )));
+                }
+            }
             if let Some(inspection) = elf::inspect(bytes, &mut diagnostics) {
                 architecture = Some(inspection.architecture);
                 elf_info = Some(inspection.info);
@@ -166,6 +177,7 @@ pub fn inspect_bytes(
         pe_triage,
         indicators,
         elf: elf_info,
+        elf_triage,
         file_tlsh,
         section_tlsh,
         tlsh_unavailable,

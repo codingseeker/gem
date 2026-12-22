@@ -184,6 +184,7 @@ struct TriageReport {
     section_tlsh: Vec<TlshSection>,
     tlsh_unavailable: Vec<TlshUnavailable>,
     sections: Vec<TriageSection>,
+    elf_triage: Option<gem_core::elf_triage::ElfTriage>,
     pivots: TriagePivots,
     imports: NotableImports,
     iocs: IocSummary,
@@ -609,6 +610,7 @@ fn finish_triage(
         section_tlsh: report.section_tlsh.clone(),
         tlsh_unavailable: report.tlsh_unavailable.clone(),
         sections: build_sections(&report),
+        elf_triage: report.elf_triage.clone(),
         pivots: build_pivots(report.pe_triage.as_ref()),
         imports: build_imports(&report),
         iocs: ioc_summary,
@@ -925,6 +927,55 @@ fn print_triage(report: &TriageReport, out: &mut impl Write) -> io::Result<()> {
         }
     }
 
+    if let Some(elf) = &report.elf_triage {
+        writeln!(out, "  elf_triage:")?;
+        writeln!(
+            out,
+            "    build_id: {}",
+            elf.build_id
+                .as_ref()
+                .map(|b| b.value.as_str())
+                .unwrap_or("n/a")
+        )?;
+        writeln!(
+            out,
+            "    import_hash_sha256: {}",
+            elf.import_hash_sha256.as_deref().unwrap_or("n/a")
+        )?;
+        writeln!(out, "    imports: {}", elf.import_count)?;
+        writeln!(
+            out,
+            "    nx: {}",
+            elf.security.nx.map_or("n/a".to_string(), |v| v.to_string())
+        )?;
+        writeln!(
+            out,
+            "    pie: {}",
+            elf.security
+                .pie
+                .map_or("n/a".to_string(), |v| v.to_string())
+        )?;
+        writeln!(out, "    relro: {}", elf.security.relro)?;
+        writeln!(
+            out,
+            "    stack_canary: {}",
+            elf.security
+                .stack_canary
+                .map_or("n/a".to_string(), |v| v.to_string())
+        )?;
+        if let Some(interp) = &elf.dynamic.interpreter {
+            writeln!(out, "    interpreter: {interp}")?;
+        }
+        if let Some(runpath) = &elf.dynamic.runpath {
+            writeln!(out, "    runpath: {runpath}")?;
+        } else if let Some(rpath) = &elf.dynamic.rpath {
+            writeln!(out, "    rpath: {rpath}")?;
+        }
+        writeln!(out, "    anomalies: {}", elf.anomalies.len())?;
+        for a in &elf.anomalies {
+            writeln!(out, "      - {}: {}", a.code, a.message)?;
+        }
+    }
     writeln!(out, "  workspace:")?;
     match &report.workspace {
         Some(ws) => {

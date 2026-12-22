@@ -325,17 +325,21 @@ pub enum CorpusPivotKind {
     OverlaySha256,
     ResourceSha256,
     NormalizedImports,
+    ElfBuildId,
+    ElfImportHash,
     Tlsh,
 }
 
 impl CorpusPivotKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Imphash,
         Self::RichHash,
         Self::SectionSha256,
         Self::OverlaySha256,
         Self::ResourceSha256,
         Self::NormalizedImports,
+        Self::ElfBuildId,
+        Self::ElfImportHash,
         Self::Tlsh,
     ];
 
@@ -347,6 +351,8 @@ impl CorpusPivotKind {
             Self::OverlaySha256 => "overlay_sha256",
             Self::ResourceSha256 => "resource_sha256",
             Self::NormalizedImports => "normalized_imports",
+            Self::ElfBuildId => "elf_build_id",
+            Self::ElfImportHash => "elf_import_hash",
             Self::Tlsh => "tlsh",
         }
     }
@@ -399,6 +405,8 @@ pub struct ClusterSample {
     pub folder_labels: Vec<String>,
     pub companion_reports: Vec<CompanionReport>,
     pub evidence: PePivots,
+    #[serde(default)]
+    pub elf_evidence: gem_core::ElfPivots,
     pub file_tlsh: Option<String>,
 }
 

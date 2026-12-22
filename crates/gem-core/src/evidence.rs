@@ -1104,6 +1104,103 @@ pub fn evidence_from_inspection(
             }
         }
 
+        if let Some(elf_triage) = &report.elf_triage {
+            if let Some(build_id) = &elf_triage.build_id {
+                let mut attrs = BTreeMap::new();
+                attrs.insert("source".to_string(), json!(build_id.source));
+                observations.push(ObservationEntity {
+                    observation_id: "obs-elf-build-id-0".to_string(),
+                    sample_sha256: Some(report.sha256.clone()),
+                    observation_type: ObservationType::Custom,
+                    custom_type: Some("elf.build_id".to_string()),
+                    value: build_id.value.clone(),
+                    raw_value: Some(build_id.value.clone()),
+                    normalized_value: Some(build_id.value.to_ascii_lowercase()),
+                    attributes: attrs,
+                    locations: Vec::new(),
+                    confidence: Confidence::Verified,
+                    verification_status: VerificationStatus::Verified,
+                    limitations: Vec::new(),
+                    provenance: None,
+                });
+            }
+            if let Some(import_hash) = &elf_triage.import_hash_sha256 {
+                let mut attrs = BTreeMap::new();
+                attrs.insert("import_count".to_string(), json!(elf_triage.import_count));
+                observations.push(ObservationEntity {
+                    observation_id: "obs-elf-import-hash-0".to_string(),
+                    sample_sha256: Some(report.sha256.clone()),
+                    observation_type: ObservationType::Custom,
+                    custom_type: Some("elf.import_hash".to_string()),
+                    value: import_hash.clone(),
+                    raw_value: Some(import_hash.clone()),
+                    normalized_value: Some(import_hash.to_ascii_lowercase()),
+                    attributes: attrs,
+                    locations: Vec::new(),
+                    confidence: Confidence::Verified,
+                    verification_status: VerificationStatus::Verified,
+                    limitations: Vec::new(),
+                    provenance: None,
+                });
+            }
+            for section in &elf_triage.entropy.sections {
+                let Some(sha256) = &section.sha256 else {
+                    continue;
+                };
+                let mut attrs = BTreeMap::new();
+                attrs.insert("section_index".to_string(), json!(section.index));
+                attrs.insert("section_name".to_string(), json!(section.name));
+                attrs.insert("offset".to_string(), json!(section.offset));
+                attrs.insert("size".to_string(), json!(section.size));
+                observations.push(ObservationEntity {
+                    observation_id: format!("obs-elf-section-sha256-{}", section.index),
+                    sample_sha256: Some(report.sha256.clone()),
+                    observation_type: ObservationType::Custom,
+                    custom_type: Some("elf.section_sha256".to_string()),
+                    value: sha256.clone(),
+                    raw_value: Some(sha256.clone()),
+                    normalized_value: Some(sha256.to_ascii_lowercase()),
+                    attributes: attrs,
+                    locations: vec![SourceLocation {
+                        file_offset: Some(section.offset),
+                        size: Some(section.size),
+                        section: if section.name.is_empty() {
+                            None
+                        } else {
+                            Some(section.name.clone())
+                        },
+                        detail: Some("ELF section raw-byte SHA-256".to_string()),
+                        ..SourceLocation::default()
+                    }],
+                    confidence: Confidence::Verified,
+                    verification_status: VerificationStatus::Verified,
+                    limitations: Vec::new(),
+                    provenance: None,
+                });
+            }
+            for (idx, anomaly) in elf_triage.anomalies.iter().enumerate() {
+                let mut attrs = BTreeMap::new();
+                attrs.insert("code".to_string(), json!(anomaly.code));
+                if let Some(name) = &anomaly.section_name {
+                    attrs.insert("section_name".to_string(), json!(name));
+                }
+                observations.push(ObservationEntity {
+                    observation_id: format!("obs-elf-anomaly-{idx}"),
+                    sample_sha256: Some(report.sha256.clone()),
+                    observation_type: ObservationType::Custom,
+                    custom_type: Some("elf.anomaly".to_string()),
+                    value: anomaly.code.clone(),
+                    raw_value: Some(anomaly.message.clone()),
+                    normalized_value: Some(anomaly.code.to_ascii_lowercase()),
+                    attributes: attrs,
+                    locations: Vec::new(),
+                    confidence: Confidence::High,
+                    verification_status: VerificationStatus::Observed,
+                    limitations: vec!["ELF anomaly is an evidence-backed structural observation, not a maliciousness verdict.".to_string()],
+                    provenance: None,
+                });
+            }
+        }
         for (index, library) in pe.libraries.iter().enumerate() {
             observations.push(ObservationEntity {
                 observation_id: format!("obs-pe-library-{index}"),

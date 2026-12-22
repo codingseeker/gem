@@ -872,6 +872,10 @@ pub(crate) enum CorpusByArg {
     ResourceSha256,
     #[value(name = "normalized_imports", alias = "normalized-imports")]
     NormalizedImports,
+    #[value(name = "elf_build_id", alias = "elf-build-id")]
+    ElfBuildId,
+    #[value(name = "elf_import_hash", alias = "elf-import-hash")]
+    ElfImportHash,
     Tlsh,
     All,
 }

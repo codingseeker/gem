@@ -294,68 +294,146 @@ fn write_triage_summary(output: &mut String, report: &InspectionReport) {
     let _ = writeln!(output);
     if let Some(triage) = &report.pe_triage {
         write_pe_summary(output, report, triage);
-    } else if let Some(elf) = &report.elf {
-        let _ = writeln!(output, "### ELF Triage");
-        let _ = writeln!(output);
-        let _ = writeln!(
-            output,
-            "- Class: {}; type: {}; machine: {} ({:#06x})",
-            md_cell(&elf.class),
-            md_cell(&elf.object_type),
-            md_cell(&elf.machine),
-            elf.machine_raw
-        );
-        let _ = writeln!(
-            output,
-            "- Entry point: rva={} file_offset={}",
-            opt_hex(elf.entry_point.rva),
-            opt_hex(elf.entry_point.file_offset)
-        );
-        let _ = writeln!(
-            output,
-            "- Interpreter: {}",
-            elf.interpreter
-                .as_deref()
-                .map(md_code)
-                .unwrap_or_else(|| "none".to_string())
-        );
-        let _ = writeln!(
-            output,
-            "- SONAME: {}",
-            elf.soname
-                .as_deref()
-                .map(md_code)
-                .unwrap_or_else(|| "none".to_string())
-        );
-        let _ = writeln!(
-            output,
-            "- Libraries: {} ({}); imports: {}; exports: {}",
-            if elf.libraries.is_empty() {
-                "none".to_string()
-            } else {
-                md_cell(&elf.libraries.join(", "))
-            },
-            elf.libraries.len(),
-            elf.imports.len(),
-            elf.exports.len()
-        );
-        if !elf.imports.is_empty() {
-            let _ = writeln!(output, "- Imported symbols (bounded):");
-            for symbol in elf.imports.iter().take(MAX_ELF_IMPORTS) {
-                let _ = writeln!(
-                    output,
-                    "  - {} (value {:#x}, {})",
-                    md_code(&symbol.name),
-                    symbol.value,
-                    md_cell(&symbol.binding)
-                );
+    } else if report.elf.is_some() || report.elf_triage.is_some() {
+        if let Some(elf) = &report.elf {
+            let _ = writeln!(output, "### ELF Triage");
+            let _ = writeln!(output);
+            let _ = writeln!(
+                output,
+                "- Class: {}; type: {}; machine: {} ({:#06x})",
+                md_cell(&elf.class),
+                md_cell(&elf.object_type),
+                md_cell(&elf.machine),
+                elf.machine_raw
+            );
+            let _ = writeln!(
+                output,
+                "- Entry point: rva={} file_offset={}",
+                opt_hex(elf.entry_point.rva),
+                opt_hex(elf.entry_point.file_offset)
+            );
+            let _ = writeln!(
+                output,
+                "- Interpreter: {}",
+                elf.interpreter
+                    .as_deref()
+                    .map(md_code)
+                    .unwrap_or_else(|| "none".to_string())
+            );
+            let _ = writeln!(
+                output,
+                "- SONAME: {}",
+                elf.soname
+                    .as_deref()
+                    .map(md_code)
+                    .unwrap_or_else(|| "none".to_string())
+            );
+            let _ = writeln!(
+                output,
+                "- Libraries: {} ({}); imports: {}; exports: {}",
+                if elf.libraries.is_empty() {
+                    "none".to_string()
+                } else {
+                    md_cell(&elf.libraries.join(", "))
+                },
+                elf.libraries.len(),
+                elf.imports.len(),
+                elf.exports.len()
+            );
+            if !elf.imports.is_empty() {
+                let _ = writeln!(output, "- Imported symbols (bounded):");
+                for symbol in elf.imports.iter().take(MAX_ELF_IMPORTS) {
+                    let _ = writeln!(
+                        output,
+                        "  - {} (value {:#x}, {})",
+                        md_code(&symbol.name),
+                        symbol.value,
+                        md_cell(&symbol.binding)
+                    );
+                }
+                if elf.imports.len() > MAX_ELF_IMPORTS {
+                    let _ = writeln!(
+                        output,
+                        "  - ... {} additional imports omitted",
+                        elf.imports.len() - MAX_ELF_IMPORTS
+                    );
+                }
             }
-            if elf.imports.len() > MAX_ELF_IMPORTS {
-                let _ = writeln!(
-                    output,
-                    "  - ... {} additional imports omitted",
-                    elf.imports.len() - MAX_ELF_IMPORTS
-                );
+        }
+        if let Some(triage) = &report.elf_triage {
+            let _ = writeln!(output);
+            let _ = writeln!(output, "### ELF Triage (raw-byte)");
+            let _ = writeln!(output);
+            let _ = writeln!(
+                output,
+                "- Build-ID: {}",
+                triage
+                    .build_id
+                    .as_ref()
+                    .map(|b| md_code(&b.value))
+                    .unwrap_or_else(|| "none".to_string())
+            );
+            let _ = writeln!(
+                output,
+                "- Import hash (SHA-256): {}",
+                triage
+                    .import_hash_sha256
+                    .as_ref()
+                    .map(|v| md_code(v))
+                    .unwrap_or_else(|| "none".to_string())
+            );
+            let _ = writeln!(output, "- Import count: {}", triage.import_count);
+            let _ = writeln!(
+                output,
+                "- NX: {}",
+                triage
+                    .security
+                    .nx
+                    .map_or("unknown".to_string(), |v| v.to_string())
+            );
+            let _ = writeln!(
+                output,
+                "- PIE: {}",
+                triage
+                    .security
+                    .pie
+                    .map_or("unknown".to_string(), |v| v.to_string())
+            );
+            let _ = writeln!(output, "- RELRO: {}", md_cell(&triage.security.relro));
+            let _ = writeln!(
+                output,
+                "- Stack canary: {}",
+                triage
+                    .security
+                    .stack_canary
+                    .map_or("unknown".to_string(), |v| v.to_string())
+            );
+            if let Some(interp) = &triage.dynamic.interpreter {
+                let _ = writeln!(output, "- PT_INTERP: {}", md_code(interp));
+            }
+            if let Some(rpath) = &triage.dynamic.rpath {
+                let _ = writeln!(output, "- RPATH: {}", md_code(rpath));
+            }
+            if let Some(runpath) = &triage.dynamic.runpath {
+                let _ = writeln!(output, "- RUNPATH: {}", md_code(runpath));
+            }
+            let _ = writeln!(output, "- File entropy: {:.4}", triage.entropy.full_file);
+            if triage.anomalies.is_empty() {
+                let _ = writeln!(output, "- Anomalies: none observed");
+            } else {
+                let _ = writeln!(output, "- Anomalies:");
+                for a in &triage.anomalies {
+                    let _ = writeln!(
+                        output,
+                        "  - `{}` — {}{}",
+                        md_cell(&a.code),
+                        md_cell(&a.message),
+                        a.section_name
+                            .as_ref()
+                            .map(|n| format!(" (section {})", md_code(n)))
+                            .unwrap_or_default()
+                    );
+                }
             }
         }
     } else {

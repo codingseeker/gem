@@ -11,6 +11,7 @@ pub mod archive;
 pub mod compare;
 pub mod corpus;
 pub mod elf;
+pub mod elf_triage;
 pub mod error;
 pub mod evidence;
 pub mod function_compare;
@@ -46,7 +47,8 @@ pub use compare::{
     SupportingEvidenceLink, UniqueFeatureEntry, compare_reports, compare_samples,
     sample_input_from_bundle, sample_input_from_report,
 };
-pub use corpus::{PePivots, compute_pe_pivots};
+pub use corpus::{ElfPivots, PePivots, compute_elf_pivots, compute_pe_pivots};
+pub use elf_triage::ElfTriage;
 pub use error::GemError;
 pub use evidence::{
     AnalysisEntity, ArtifactEntity, ArtifactKind, Confidence, EVIDENCE_SCHEMA_VERSION,

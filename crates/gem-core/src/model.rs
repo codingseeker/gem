@@ -332,6 +332,9 @@ pub struct InspectionReport {
     /// Evidence-backed toolchain/packer indicators (never verdicts).
     pub indicators: Vec<crate::indicators::Indicator>,
     pub elf: Option<ElfInfo>,
+    /// Raw-byte ELF triage; populated for identifiable ELF inputs even when the
+    /// full parser rejects the image.
+    pub elf_triage: Option<crate::elf_triage::ElfTriage>,
     /// Standard T1 TLSH digest of the complete file, when available.
     pub file_tlsh: Option<String>,
     /// TLSH digests for executable raw sections (PE `IMAGE_SCN_MEM_EXECUTE`,

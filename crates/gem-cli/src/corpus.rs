@@ -1285,6 +1285,8 @@ fn cluster_pivots(by: CorpusByArg) -> Vec<CorpusPivotKind> {
         CorpusByArg::OverlaySha256 => vec![CorpusPivotKind::OverlaySha256],
         CorpusByArg::ResourceSha256 => vec![CorpusPivotKind::ResourceSha256],
         CorpusByArg::NormalizedImports => vec![CorpusPivotKind::NormalizedImports],
+        CorpusByArg::ElfBuildId => vec![CorpusPivotKind::ElfBuildId],
+        CorpusByArg::ElfImportHash => vec![CorpusPivotKind::ElfImportHash],
         CorpusByArg::Tlsh => vec![CorpusPivotKind::Tlsh],
     }
 }
