@@ -357,6 +357,9 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8], force: bool) -> Result<(), Box<
         return Err("refusing to overwrite existing output (use --force)".into());
     }
     std::fs::write(&tmp, bytes)?;
+    if force && path.exists() {
+        std::fs::remove_file(path)?;
+    }
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
@@ -380,6 +383,9 @@ fn write_zip_export(
     zip.start_file(format!("{sha256}.bin"), options)?;
     std::io::Write::write_all(&mut zip, bytes)?;
     zip.finish()?;
+    if force && path.exists() {
+        std::fs::remove_file(path)?;
+    }
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
